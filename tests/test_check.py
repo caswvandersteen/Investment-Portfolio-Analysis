@@ -1,0 +1,366 @@
+"""`portfolio check`: the real configuration passes, and every kind of mistake is reported.
+
+Each test copies config/ to a temporary folder, introduces one mistake and
+checks that the expected message appears.
+"""
+
+import csv
+import datetime as dt
+import io
+import shutil
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from portfolio_analysis.check import isin_check_digit, isin_problem, run_checks
+from portfolio_analysis.cli import main
+
+ROOT = Path(__file__).resolve().parents[1]
+CONFIG_DIR = ROOT / "config"
+REFERENCE_DIR = ROOT / "data" / "reference"
+
+
+@pytest.fixture
+def config_copy(tmp_path):
+    """A copy of config/ and data/reference/ that a test may change."""
+    shutil.copytree(CONFIG_DIR, tmp_path / "config")
+    shutil.copytree(REFERENCE_DIR, tmp_path / "reference")
+    return tmp_path
+
+
+def edit(path: Path, old: str, new: str, count: int = 1) -> None:
+    text = path.read_text(encoding="utf-8")
+    assert text.count(old) >= 1, f"{old!r} not found in {path.name}"
+    path.write_text(text.replace(old, new, count), encoding="utf-8", newline="\n")
+
+
+def messages(root: Path, level: str = "ERROR") -> list[str]:
+    result = run_checks(root / "config", root / "reference")
+    return [f"{f.location}: {f.message}" for f in result.findings if f.level == level]
+
+
+def assert_reported(root: Path, text: str, level: str = "ERROR") -> None:
+    found = messages(root, level)
+    assert any(text in m for m in found), f"{text!r} not in {found}"
+
+
+# ---------------------------------------------------------------------------- the real configuration
+
+def test_real_config_has_no_errors_or_warnings():
+    result = run_checks(CONFIG_DIR, REFERENCE_DIR)
+    assert [f for f in result.findings if f.level in ("ERROR", "WARN")] == []
+
+
+# ---------------------------------------------------------------------------- ISIN
+
+@pytest.mark.parametrize("isin", ["US0378331005", "IE00B4L5Y983", "NL0010273215", "CH0012032048"])
+def test_valid_isins(isin):
+    assert isin_check_digit(isin) == int(isin[-1])
+    assert isin_problem(isin) is None
+
+
+def test_invalid_isins():
+    assert "check digit" in isin_problem("US0378331006")
+    assert "form" in isin_problem("US037833100")
+    assert "form" in isin_problem("us0378331005")
+
+
+# ---------------------------------------------------------------------------- instruments.csv
+
+def test_wrong_isin_check_digit(config_copy):
+    edit(config_copy / "config" / "instruments.csv", "US92826C8394", "US92826C8395")  # Visa
+    assert_reported(config_copy, "(V): ISIN US92826C8395 has an invalid check digit (expected 4, found 5)")
+
+
+def test_duplicate_instrument_id(config_copy):
+    edit(config_copy / "config" / "instruments.csv", "\nMCO,", "\nV,")
+    assert_reported(config_copy, "instrument_id 'V' appears more than once")
+
+
+def test_currency_split_not_summing_to_one(config_copy):
+    path = config_copy / "config" / "instruments.csv"
+    lines = path.read_text(encoding="utf-8").split("\n")
+    header = lines[0].split(",")
+    rows = list(csv.reader(io.StringIO("\n".join(lines[1:]))))
+    rows[0][header.index("econ_usd")] = "0.9"
+    buf = io.StringIO()
+    csv.writer(buf, lineterminator="\n").writerows([header, *rows])
+    path.write_text(buf.getvalue(), encoding="utf-8", newline="\n")
+    assert_reported(config_copy, "(V): currency split sums to 0.900000 (expected 1)")
+
+
+def test_missing_taiwan_value(config_copy):
+    path = config_copy / "config" / "instruments.csv"
+    rows = list(csv.reader(io.StringIO(path.read_text(encoding="utf-8"))))
+    header = rows[0]
+    nvda = next(r for r in rows if r[0] == "NVDA")
+    nvda[header.index("taiwan_invasion")] = ""
+    buf = io.StringIO()
+    csv.writer(buf, lineterminator="\n").writerows(rows)
+    path.write_text(buf.getvalue(), encoding="utf-8", newline="\n")
+    assert_reported(config_copy, "(NVDA): Taiwan values are empty")
+
+
+def test_private_column_is_refused(config_copy):
+    path = config_copy / "config" / "instruments.csv"
+    lines = path.read_text(encoding="utf-8").split("\n")
+    lines = [lines[0] + ",quantity"] + [line + "," if line else line for line in lines[1:]]
+    path.write_text("\n".join(lines), encoding="utf-8", newline="\n")
+    assert_reported(config_copy, "column 'quantity' looks like a quantity or amount")
+
+
+def test_semicolon_file_is_refused(config_copy):
+    path = config_copy / "config" / "instruments.csv"
+    path.write_text(path.read_text(encoding="utf-8").replace(",", ";"), encoding="utf-8")
+    assert_reported(config_copy, "semicolon-separated")
+
+
+def set_cell(root: Path, instrument_id: str, column: str, value: str) -> None:
+    path = root / "config" / "instruments.csv"
+    rows = list(csv.reader(io.StringIO(path.read_text(encoding="utf-8"))))
+    row = next(r for r in rows if r[0] == instrument_id)
+    row[rows[0].index(column)] = value
+    buf = io.StringIO()
+    csv.writer(buf, lineterminator="\n").writerows(rows)
+    path.write_text(buf.getvalue(), encoding="utf-8", newline="\n")
+
+
+def test_text_with_spaces(config_copy):
+    set_cell(config_copy, "RIO", "price_symbol", "RIO.L ")
+    assert_reported(config_copy, "(RIO): price_symbol 'RIO.L ' has spaces at the start or end")
+
+
+def test_asset_class_must_match_type(config_copy):
+    set_cell(config_copy, "NVDA", "asset_class", "fund")
+    assert_reported(config_copy, "(NVDA): instrument_type Aandeel belongs to asset_class equity, not fund")
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", " 0.5", "1_0"])
+def test_number_must_be_plain(config_copy, value):
+    set_cell(config_copy, "V", "ter", value)
+    assert_reported(config_copy, "is not a number (use a decimal point, no spaces)")
+
+
+def test_blank_line_is_reported(config_copy):
+    path = config_copy / "config" / "instruments.csv"
+    path.write_text(path.read_text(encoding="utf-8") + "\n", encoding="utf-8", newline="\n")
+    assert_reported(config_copy, "is empty; remove the blank line")
+
+
+def test_prepared_column_must_stay_empty(config_copy):
+    path = config_copy / "config" / "instruments.csv"
+    rows = list(csv.reader(io.StringIO(path.read_text(encoding="utf-8"))))
+    rows[1][rows[0].index("custody")] = "Trading 212"
+    buf = io.StringIO()
+    csv.writer(buf, lineterminator="\n").writerows(rows)
+    path.write_text(buf.getvalue(), encoding="utf-8", newline="\n")
+    assert_reported(config_copy, "custody is prepared for other asset classes")
+
+
+# ---------------------------------------------------------------------------- portfolio.yaml
+
+def test_holding_weights_not_summing_to_one(config_copy):
+    edit(config_copy / "config" / "portfolio.yaml", '"WENS": 0.27', '"WENS": 0.26')
+    assert_reported(config_copy, "pie Energie: holding weights sum to 0.990000 (expected 1)")
+
+
+def test_target_weights_not_summing_to_one(config_copy):
+    edit(config_copy / "config" / "portfolio.yaml", "target_weight: 0.27", "target_weight: 0.28")
+    assert_reported(config_copy, "target weights sum to 1.010000 (expected 1)")
+
+
+def test_unknown_holding(config_copy):
+    edit(config_copy / "config" / "portfolio.yaml", '"V":', '"VISA":')
+    assert_reported(config_copy, "holding VISA is not in instruments.csv")
+
+
+def test_holding_in_two_pies(config_copy):
+    edit(config_copy / "config" / "portfolio.yaml", '"LOCK":', '"V":')
+    assert_reported(config_copy, "holding V is also in pie Kwaliteit")
+
+
+def test_empty_reason(config_copy):
+    edit(config_copy / "config" / "portfolio.yaml", 'reason: "Selection at inception of the live record."', 'reason: ""')
+    assert_reported(config_copy, "version 1: reason is empty")
+
+
+def test_new_version_must_be_later_and_numbered(config_copy):
+    path = config_copy / "config" / "portfolio.yaml"
+    text = path.read_text(encoding="utf-8")
+    start = text.index("  - version: 1")
+    second = text[start:].replace("version: 1", "version: 3").replace("2026-10-31", "2026-10-01")
+    path.write_text(text + second, encoding="utf-8", newline="\n")
+    assert_reported(config_copy, "version numbers are [1, 3]")
+    assert_reported(config_copy, "valid_from dates must be strictly increasing")
+
+
+def test_ticker_read_as_boolean(config_copy):
+    edit(config_copy / "config" / "portfolio.yaml", '"V":', "ON:")
+    assert_reported(config_copy, "key True is read as bool, not text; put it in quotes")
+
+
+def test_unknown_key_is_reported(config_copy):
+    edit(config_copy / "config" / "portfolio.yaml", "    rules:", "    rulez:")
+    assert_reported(config_copy, "unknown key 'rulez'")
+
+
+def test_duplicate_yaml_key(config_copy):
+    edit(config_copy / "config" / "portfolio.yaml", '          "MCO": 0.07\n', '          "MCO": 0.07\n          "MCO": 0.07\n')
+    assert_reported(config_copy, "duplicate key 'MCO'")
+
+
+def test_number_written_as_text_gets_a_hint(config_copy):
+    edit(config_copy / "config" / "analysis.yaml", "tolerance: 1.0e-09", "tolerance: 1e-09")
+    assert_reported(config_copy, "'1e-09' is read as text, not a number; write it with a decimal point")
+
+
+def test_main_benchmark_is_fixed_by_the_rules(config_copy):
+    edit(config_copy / "config" / "portfolio.yaml", '{"IWDA": 0.5, "CMOD": 0.35, "EIMI": 0.15}', '{"IWDA": 0.6, "CMOD": 0.25, "EIMI": 0.15}')
+    assert_reported(config_copy, "main_benchmark: differs from measurement_rules.md v1.1 section 4.1")
+
+
+def test_pie_benchmark_is_fixed_by_the_rules(config_copy):
+    edit(config_copy / "config" / "portfolio.yaml", '{"WNRG": 0.7, "NUCL": 0.3}', '{"WNRG": 0.6, "NUCL": 0.4}')
+    assert_reported(config_copy, "pie Energie benchmark: differs from measurement_rules.md v1.1 section 4.1")
+
+
+def test_data_check_thresholds_are_fixed_by_the_rules(config_copy):
+    edit(config_copy / "config" / "analysis.yaml", "jump_threshold: 0.4", "jump_threshold: 0.5")
+    assert_reported(config_copy, "data_checks.jump_threshold: must be 0.4, as fixed in measurement_rules.md v1.1 section 2")
+
+
+@pytest.mark.parametrize("old, new, key", [
+    ("pie_band_relative: 0.2", "pie_band_relative: 0.25", "pie_band_relative"),
+    ("block_a_range: [0.45, 0.55]", "block_a_range: [0.40, 0.60]", "block_a_range"),
+])
+def test_bands_are_fixed_by_the_rules(config_copy, old, new, key):
+    edit(config_copy / "config" / "portfolio.yaml", old, new)
+    assert_reported(config_copy, f"rules.{key}: must be")
+    assert_reported(config_copy, "as fixed in measurement_rules.md v1.1 section 4.3")
+
+
+def test_benchmark_component_must_exist(config_copy):
+    edit(config_copy / "config" / "portfolio.yaml", '{"IWQU": 1.0}', '{"XXXX": 1.0}')
+    assert_reported(config_copy, "benchmark component XXXX is not in instruments.csv")
+
+
+def test_position_below_minimum_is_a_warning(config_copy):
+    edit(config_copy / "config" / "portfolio.yaml", "min_position_weight: 0.01", "min_position_weight: 0.012")
+    assert_reported(config_copy, "weight in portfolio 1.00% is below the minimum of 1.20%", level="WARN")
+    assert messages(config_copy) == []
+
+
+def test_block_outside_range_is_a_warning(config_copy):
+    edit(config_copy / "config" / "portfolio.yaml", "block_a_range: [0.45, 0.55]", "block_a_range: [0.45, 0.49]")
+    assert_reported(config_copy, "block A target weight 50.00% is outside 45% to 49%", level="WARN")
+
+
+# ---------------------------------------------------------------------------- analysis.yaml and price_overrides.csv
+
+def test_missing_country_name(config_copy):
+    edit(config_copy / "config" / "analysis.yaml", '    "Zweden": "Sweden"\n', "")
+    assert_reported(config_copy, "no English name for country 'Zweden' (portfolio version 1)")
+
+
+def test_missing_driver(config_copy):
+    edit(config_copy / "config" / "analysis.yaml", '    "Uranium": "Elektrificatie-gedreven"\n', "")
+    assert_reported(config_copy, "no driver for category 'Uranium' (portfolio version 1)")
+
+
+def test_world_with_missing_factor(config_copy):
+    edit(config_copy / "config" / "analysis.yaml", '"commodities (USD)": 0.25}', '"oil": 0.25}')
+    assert_reported(config_copy, "scenarios.Repression and inflation: factors must be exactly")
+
+
+@pytest.mark.parametrize("dates", ["2020-01-01,", ",2020-01-01", "2020-01-01,01-02-2020"])
+def test_override_with_missing_or_wrong_date(config_copy, dates):
+    path = config_copy / "reference" / "price_overrides.csv"
+    path.write_text(path.read_text(encoding="utf-8") + f'\nWNRG.L,{dates},drop,"test"\n', encoding="utf-8")
+    assert_reported(config_copy, "must both be dates (YYYY-MM-DD); an empty date would make the correction silently do nothing")
+
+
+def test_malformed_overrides_file(config_copy):
+    path = config_copy / "reference" / "price_overrides.csv"
+    path.write_text(path.read_text(encoding="utf-8") + '\nWNRG.L,2020-01-01,2020-01-01,drop,"a",extra,fields\n', encoding="utf-8")
+    assert_reported(config_copy, "price_overrides.csv: cannot be read")
+
+
+def test_override_for_unknown_symbol(config_copy):
+    path = config_copy / "reference" / "price_overrides.csv"
+    path.write_text(path.read_text(encoding="utf-8") + '\nXXX.L,2020-01-01,2020-01-01,drop,"test"\n', encoding="utf-8")
+    assert_reported(config_copy, "XXX.L is not a price or proxy symbol in instruments.csv")
+
+
+# ---------------------------------------------------------------------------- --online, with a fake Yahoo
+
+def fake_yahoo(overrides: dict | None = None):
+    """check_symbol that answers from the configuration itself, with optional changes per symbol."""
+    inst = pd.read_csv(CONFIG_DIR / "instruments.csv", dtype="str", keep_default_na=False, na_values=[""])
+    currency = dict(zip(inst["price_symbol"], inst["price_currency"])) | dict(zip(inst["proxy_symbol"].dropna(), inst["proxy_currency"].dropna()))
+
+    def check_symbol(symbol, start):
+        answer = {"available": True, "yahoo_currency": currency[symbol], "first_date": dt.date(2018, 1, 2), "n_obs": 2000}
+        answer.update((overrides or {}).get(symbol, {}))
+        return answer
+
+    return check_symbol
+
+
+def test_online_all_symbols_found():
+    result = run_checks(CONFIG_DIR, REFERENCE_DIR, online=True, check_symbol=fake_yahoo(), pause=0)
+    assert result.errors == []
+    assert result.symbols["symbol"].nunique() == result.symbols.drop_duplicates("symbol").shape[0]
+
+
+def test_online_reports_missing_symbol_and_wrong_currency():
+    fake = fake_yahoo({"RIO.L": {"yahoo_currency": "GBP"}, "NVDA": {"available": False, "error": "no data"},
+                       "LLY": {"available": False, "error": "connection refused"}})
+    result = run_checks(CONFIG_DIR, REFERENCE_DIR, online=True, check_symbol=fake, pause=0)
+    text = [f"{f.location}: {f.message}" for f in result.errors]
+    assert any("RIO.L (price of RIO): Yahoo quotes it in GBP, instruments.csv says GBp" in t for t in text)
+    assert any("NVDA (price of NVDA): no data on Yahoo" in t for t in text)
+    assert any("LLY (price of LLY): could not be checked: connection refused" in t for t in text)
+
+
+def test_online_first_dates():
+    fake = fake_yahoo({"GEV": {"first_date": dt.date(2024, 3, 27)},
+                       "WQTM.L": {"first_date": dt.date(2021, 9, 1)},
+                       "SILV.MI": {"first_date": dt.date(2022, 1, 3)}, "SIL": {"first_date": dt.date(2022, 6, 1)},
+                       "SIKA.SW": {"first_date": dt.date(2019, 1, 3)}})  # first trading day after the holidays
+    result = run_checks(CONFIG_DIR, REFERENCE_DIR, online=True, check_symbol=fake, pause=0)
+    info = [f.message for f in result.findings if f.level == "INFO"]
+    warn = [f.message for f in result.warnings]
+    assert not any(f.location.startswith("Yahoo SIKA.SW") for f in result.findings)
+    assert any("data starts 2024-03-27, after the backtest start 2019-01-01; without a proxy" in m for m in info)
+    assert any("proxy SIL starts 2022-06-01, not earlier than the instrument itself" in m for m in warn)
+
+
+# ---------------------------------------------------------------------------- the command
+
+def test_command_ok(capsys):
+    assert main(["check", "--config-dir", str(CONFIG_DIR), "--reference-dir", str(REFERENCE_DIR)]) == 0
+    out = capsys.readouterr().out
+    assert "55 holdings" in out and "Result: OK" in out
+
+
+def test_command_with_errors(config_copy, capsys):
+    edit(config_copy / "config" / "portfolio.yaml", '"WENS": 0.27', '"WENS": 0.26')
+    assert main(["check", "--config-dir", str(config_copy / "config"), "--reference-dir", str(config_copy / "reference")]) == 1
+    out = capsys.readouterr().out
+    assert "ERROR  portfolio.yaml version 1 pie Energie: holding weights sum to 0.990000 (expected 1)" in out
+    assert "Result: 1 error, 0 warnings. Fix the errors and run again." in out
+
+
+def test_command_online(monkeypatch, capsys):
+    import portfolio_analysis.market_data as market_data
+
+    monkeypatch.setattr(market_data, "check_symbol", fake_yahoo())
+    monkeypatch.setattr("portfolio_analysis.check.time.sleep", lambda s: None)
+    assert main(["check", "--online", "--config-dir", str(CONFIG_DIR), "--reference-dir", str(REFERENCE_DIR)]) == 0
+    assert "symbols checked" in capsys.readouterr().out
+
+
+def test_command_without_config_folder(tmp_path, capsys):
+    assert main(["check", "--config-dir", str(tmp_path / "nope")]) == 1
+    assert "config folder not found" in capsys.readouterr().out

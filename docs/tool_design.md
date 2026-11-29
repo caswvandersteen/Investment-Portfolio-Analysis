@@ -1,6 +1,8 @@
 # Tool design
 
-Version 1 · agreed on 29 November 2026.
+Version 1 · agreed on 29 November 2026. Updated in build step 1 with Cas's
+decisions on the form of the configuration (proxies, DCA bands, what stays in
+the workbook).
 
 This document describes what the tool does, the form of its input, its
 structure, the build order and the decisions behind them. Claude Code follows
@@ -54,19 +56,23 @@ a graphical interface.
 
 ### 3.1 `config/instruments.csv` (tracked, public)
 
-One row per instrument: every holding, every benchmark component and every
-proxy. It replaces `data/reference/yahoo_symbols.csv` and the static columns
+One row per instrument: every holding and every benchmark component. A proxy
+is not a row of its own: it is described by `proxy_symbol` and
+`proxy_currency` on the row it stands in for (decided in step 1). It replaces `data/reference/yahoo_symbols.csv` and the static columns
 of the six pie sheets of the workbook. Every workbook column is migrated;
 none is dropped without asking Cas. No quantities, values or amounts.
 
 Columns (names may be refined during step 1, content may not be dropped):
 
 - **Identity:** `instrument_id` (the current ticker, unique), `isin`
-  (unique for holdings, check digit validated), `name`, `instrument_role`
-  (`holding`, `benchmark`, `proxy`).
+  (unique, check digit validated), `name`, `instrument_role` (`holding`,
+  `benchmark`; GDX is one row with role `holding`, its use as a benchmark
+  component follows from `portfolio.yaml`).
 - **Classification:** `asset_class` (now `equity` or `fund`), `instrument_type`
-  (workbook `Type`), `category` (`Thema`/`Ketenlaag`/`Regio`), `country`,
-  `exchange`, `model`, `ter`, `replication`, `distribution`.
+  (workbook `Type`), `category` (`Thema`/`Ketenlaag`/`Regio`), `model`,
+  `country`, `exchange`, `listing_currency` (workbook `Not. valuta`: the
+  currency of the line held at the broker), `ter`, `replication`,
+  `distribution`.
 - **Pricing:** `price_source` (now `yahoo`), `price_symbol`, `price_currency`
   (including `GBp`), `series_type`, `proxy_symbol`, `proxy_currency`, `note`.
 - **Economic currency split:** `econ_usd`, `econ_eur`, `econ_gbp`, `econ_chf`,
@@ -79,6 +85,14 @@ Columns (names may be refined during step 1, content may not be dropped):
 - **Prepared for other asset classes (empty for now):** `unit` (share, gram,
   troy ounce, bitcoin), `custody` (Trading 212, vault, self-custody),
   `in_financial_system`, `jurisdiction`.
+
+Derived, not stored: weight in the portfolio, `Controle valuta` and
+`Hoofdvaluta`. Not part of the configuration (decided in step 1): the
+workbook sheet name (`pie_sheet` in `holdings.parquet`), and everything on the
+pie sheets and the Portfolio sheet outside the holdings table and the target
+weights: pie texts, Functie and Kernthesis, scorecards and subscores, the
+rating prompt, the score band, the key-figure limits per pie and at portfolio
+level, and the DCA cap. These stay in the workbook.
 
 ### 3.2 `config/portfolio.yaml` (tracked, public)
 
@@ -94,10 +108,14 @@ versions:
     blocks:
       A: [Kwaliteit, Thematisch, AI Boom]
       B: [Energie, Mijnbouw, Multipolaire Wereldorde]
+    rules:                        # copied unchanged from the workbook (Portfolio, Parameters)
+      pie_band_relative: 0.2      # outside the band if |weight / target_weight - 1| > 0.2
+      block_a_range: [0.45, 0.55]
+      max_position_multiple: 2.0
+      min_position_weight: 0.01
     pies:
       Kwaliteit:
         target_weight: 0.xx
-        band: ...                 # DCA band, copied unchanged from the workbook
         benchmark: {IWQU: 1.0}    # look-through benchmark, rebalanced monthly
         holdings: {V: 0.xx, MCO: 0.xx}   # weight in pie, sums to 1
 ```
@@ -108,7 +126,15 @@ versions:
 - The model analysis uses the latest version over the whole history and labels
   its output with that version. The live model portfolio uses each version from
   its own `valid_from`.
-- The form of the DCA bands is decided in step 1 after reading the workbook.
+- The DCA bands are one `rules` block per version (decided in step 1): the
+  workbook has one relative band for all pies (Portfolio!B43), and the tool
+  derives the absolute band per pie from it (Kwaliteit: 21.6% to 32.4%).
+- The benchmarks (main and per pie), the data-check thresholds and the DCA
+  bands (`pie_band_relative`, `block_a_range`) are fixed by the measurement
+  rules; `portfolio check` refuses other values until the rules themselves are
+  changed under their section 8. `max_position_multiple` and
+  `min_position_weight` are position rules, not bands: they can change with a
+  new portfolio version.
 
 ### 3.3 `config/analysis.yaml` (tracked, public)
 
@@ -322,6 +348,5 @@ read-only key that is never committed, scheduled runs.
 Decided by Cas when they come up:
 
 - The threshold for days on which a missing return becomes 0.
-- The form of the DCA bands in `portfolio.yaml` (step 1).
 - Price source and valuation time for gold, silver and bitcoin.
 - Whether Power BI gets live pages.

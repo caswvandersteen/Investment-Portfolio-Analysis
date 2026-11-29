@@ -7,7 +7,14 @@ name = "portfolio-analysis"
 version = "0.1.0"
 description = "Data pipeline, performance and risk analysis of a personal equity portfolio"
 requires-python = ">=3.12"
-dependencies = ["pandas", "numpy", "openpyxl", "pyarrow", "yfinance", "matplotlib"]
+dependencies = ["pandas", "numpy", "openpyxl", "pyarrow", "yfinance", "matplotlib", "pyyaml"]
+
+[project.optional-dependencies]
+# Tests, and running the notebooks headless to freeze a baseline (scripts/freeze_baseline.py)
+dev = ["pytest", "nbclient", "nbformat", "ipykernel"]
+
+[project.scripts]
+portfolio = "portfolio_analysis.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

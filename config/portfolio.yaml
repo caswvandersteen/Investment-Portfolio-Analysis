@@ -1,0 +1,99 @@
+# Portfolio definition: the main benchmark and the dated portfolio versions.
+# Public file: weights and attributes only, never quantities or amounts.
+# A change of holdings or target weights is a new version with valid_from and
+# reason, committed before the analysis is run on it (docs/tool_design.md, D13).
+
+main_benchmark: {"IWDA": 0.5, "CMOD": 0.35, "EIMI": 0.15}   # rebalanced monthly
+
+versions:
+  - version: 1
+    valid_from: 2026-10-31   # weights apply from the close of this date
+    reason: "Selection at inception of the live record."
+    blocks:
+      A: ["Kwaliteit", "Thematisch", "AI Boom"]
+      B: ["Energie", "Mijnbouw", "Multipolaire Wereldorde"]
+    rules:   # copied unchanged from the workbook (Portfolio sheet, Parameters)
+      pie_band_relative: 0.2   # a pie is outside its band if |weight / target_weight - 1| > this
+      block_a_range: [0.45, 0.55]   # weight of block A; block B = 1 - block A
+      max_position_multiple: 2.0   # a position above this multiple of its target weight is reduced
+      min_position_weight: 0.01   # minimum weight of a position in the portfolio
+    pies:
+      "Kwaliteit":
+        target_weight: 0.27
+        benchmark: {"IWQU": 1.0}   # look-through benchmark, rebalanced monthly
+        holdings:   # weight in the pie; sums to 1
+          "V": 0.07
+          "MCO": 0.07
+          "LLY": 0.07
+          "RMS": 0.07
+          "REL": 0.06
+          "DHR": 0.06
+          "IDXX": 0.06
+          "ISRG": 0.06
+          "GIVN": 0.06
+          "SIKA": 0.06
+          "ASSA B": 0.06
+          "WKL": 0.05
+          "CSU": 0.05
+          "CB": 0.05
+          "EW": 0.05
+          "SYK": 0.05
+          "STMN": 0.05
+      "Thematisch":
+        target_weight: 0.13
+        benchmark: {"IWDA": 1.0}   # look-through benchmark, rebalanced monthly
+        holdings:   # weight in the pie; sums to 1
+          "LOCK": 0.28
+          "GRID": 0.27
+          "WQTM": 0.22
+          "DAGB": 0.13
+          "RBOT": 0.1
+      "AI Boom":
+        target_weight: 0.1
+        benchmark: {"AIQU": 1.0}   # look-through benchmark, rebalanced monthly
+        holdings:   # weight in the pie; sums to 1
+          "NVDA": 0.15
+          "TSM": 0.14
+          "MSFT": 0.13
+          "ASML": 0.13
+          "GOOGL": 0.12
+          "AVGO": 0.12
+          "CDNS": 0.11
+          "VRT": 0.1
+      "Energie":
+        target_weight: 0.18
+        benchmark: {"WNRG": 0.7, "NUCL": 0.3}   # look-through benchmark, rebalanced monthly
+        holdings:   # weight in the pie; sums to 1
+          "WENS": 0.27
+          "LNG": 0.1
+          "LIN": 0.09
+          "CEG": 0.09
+          "ENB": 0.08
+          "GEV": 0.08
+          "BWXT": 0.08
+          "CCJ": 0.08
+          "EOG": 0.07
+          "AI": 0.06
+      "Mijnbouw":
+        target_weight: 0.17
+        benchmark: {"GDX": 0.65, "COPX": 0.35}   # look-through benchmark, rebalanced monthly
+        holdings:   # weight in the pie; sums to 1
+          "GDX": 0.32
+          "SILV": 0.15
+          "RIO": 0.09
+          "FNV": 0.08
+          "FCX": 0.08
+          "WPM": 0.07
+          "HBM": 0.07
+          "WREE": 0.07
+          "NXE": 0.07
+      "Multipolaire Wereldorde":
+        target_weight: 0.15
+        benchmark: {"EIMI": 1.0}   # look-through benchmark, rebalanced monthly
+        holdings:   # weight in the pie; sums to 1
+          "EPIN": 0.25
+          "AMEL": 0.18
+          "CHN": 0.15
+          "IUSS": 0.15
+          "LYXI": 0.15
+          "VGEK": 0.12

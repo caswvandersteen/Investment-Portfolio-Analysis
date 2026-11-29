@@ -10,8 +10,9 @@ inflation, interest rates and geopolitics.
 
 This repository covers the equity portfolio only, which is one part of my
 total balance sheet. Physical gold and silver and self-custodied bitcoin are
-out of scope. Everything before 31-10-2026, the first live measurement date,
-is a backtest of today's selection and contains hindsight.
+out of scope. Everything before 31-10-2026, the inception of the live record,
+is a backtest of today's selection and contains hindsight. The first live
+measurement date is 30-11-2026.
 
 ## Status
 
@@ -34,7 +35,8 @@ is a backtest of today's selection and contains hindsight.
 - [x] Dashboard page 2: performance versus benchmark, rebased to any date selection
 - [x] Dashboard page 3: risk contribution, scenarios, Taiwan shock and stress tests
 - [x] Dashboard page 4: VaR/ES by method, Kupiec backtest, rolling correlation and volatility
-- [ ] Live measurement from 31 October 2026, monthly (rules fixed in advance:
+- [ ] Live record from 31 October 2026 (inception), measured monthly from the
+      first measurement date, 30 November 2026 (rules fixed in advance:
       [docs/measurement_rules.md](docs/measurement_rules.md))
 
 ## Power BI dashboard

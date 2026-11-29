@@ -1,0 +1,92 @@
+# Analysis settings, copied unchanged from notebooks 01, 02, 04, 05 and 06.
+# The ECB currency list is not set here: it is derived from config/instruments.csv.
+
+backtest:
+  start: 2019-01-01
+
+subperiods:   # end 2100-01-01 means: up to the last available date
+  "2019-2021": [2019-01-01, 2021-12-31]
+  "2022": [2022-01-01, 2022-12-31]
+  "2023-now": [2023-01-01, 2100-01-01]
+
+stress_windows:
+  "Covid crash": [2020-02-19, 2020-03-23]
+  "Rate shock 2022": [2022-01-03, 2022-10-12]
+
+data_checks:
+  max_fill_days: 5   # longest gap (holidays) that is forward-filled
+  jump_threshold: 0.4   # daily move that is flagged for review
+  spike_threshold: 0.15   # move that is flagged if it reverses the next day
+  spike_reversal_share: 0.5   # ... by more than this share of the move
+
+checks:
+  tolerance: 1.0e-09   # sums of weights and currency splits
+
+var:
+  month_days: 21
+  confidence: [0.95, 0.99]
+  recent_days: 504   # 2 x 252 trading days
+  n_simulations: 20000
+  seed: 42
+  rolling_window_days: 250
+  ewma_lambda: 0.94
+  ewma_seed_days: 30
+  backtest_confidence: 0.99   # VaR backtest and next-day VaR (notebook 05)
+
+rolling:
+  correlation_weeks: 52
+  volatility_days: 63
+
+scenarios:   # factor moves per world
+  "Repression and inflation": {"world equity (USD)": 0.05, "real yield (pp)": -1.0, "USD": -0.1, "commodities (USD)": 0.25}
+  "Market discipline (high real rates)": {"world equity (USD)": -0.15, "real yield (pp)": 1.5, "USD": 0.05, "commodities (USD)": -0.1}
+  "Productivity boom": {"world equity (USD)": 0.25, "real yield (pp)": 0.5, "USD": 0.05, "commodities (USD)": 0.0}
+  "Deflationary crisis": {"world equity (USD)": -0.35, "real yield (pp)": -0.5, "USD": 0.1, "commodities (USD)": -0.35}
+  "Stagflationary energy shock": {"world equity (USD)": -0.2, "real yield (pp)": 2.0, "USD": 0.1, "commodities (USD)": 0.25}
+
+taiwan:
+  usd_move: 0.05   # dollar appreciation versus the euro assumed in a geopolitical shock
+
+drivers:   # shared drivers of energy and mining (notebook 01)
+  pies: ["Energie", "Mijnbouw"]
+  map:   # category -> driver
+    "Elektrificatie & kernenergie": "Elektrificatie-gedreven"
+    "Uranium": "Elektrificatie-gedreven"
+    "Koper & basismetalen": "Elektrificatie-gedreven"
+    "Strategische metalen": "Elektrificatie-gedreven"
+    "Olie & gas": "Olie, gas en industriële gassen"
+    "Midstream & LNG": "Olie, gas en industriële gassen"
+    "Industriële gassen": "Olie, gas en industriële gassen"
+    "Goud": "Monetair"
+    "Zilver": "Monetair"
+    "Royalty & streaming": "Monetair"
+
+display:
+  econ_labels:
+    econ_usd: "USD"
+    econ_eur: "EUR"
+    econ_gbp: "GBP"
+    econ_chf: "CHF"
+    econ_cad: "CAD"
+    econ_other_dm: "Other DM"
+    econ_em: "EM"
+  pie_benchmark_labels:
+    "Kwaliteit": "IWQU (MSCI World Quality)"
+    "Thematisch": "IWDA (MSCI World)"
+    "AI Boom": "AIQU (AI & Big Data)"
+    "Energie": "70% WNRG / 30% NUCL"
+    "Mijnbouw": "65% GDX / 35% COPX"
+    "Multipolaire Wereldorde": "EIMI (MSCI EM IMI)"
+  country_names:   # workbook (Dutch) -> English
+    "Ierland": "Ireland"
+    "VS": "United States"
+    "Canada": "Canada"
+    "Zwitserland": "Switzerland"
+    "Luxemburg": "Luxembourg"
+    "VK": "United Kingdom"
+    "Frankrijk": "France"
+    "Nederland": "Netherlands"
+    "Zweden": "Sweden"
+    "Taiwan": "Taiwan"
+  coverage_dates: [2020-02-19, 2022-01-03, 2023-12-29, 2024-12-31, 2025-09-30]
+  full_period_label: "2019-now"
