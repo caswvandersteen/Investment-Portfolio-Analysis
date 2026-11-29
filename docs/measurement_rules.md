@@ -1,7 +1,7 @@
 # Live measurement rules
 
-Version 1.0 · fixed on 27 November 2026, before the first measurement date
-(30 November 2026).
+Version 1.1 · fixed on 29 November 2026, before the first measurement date
+(30 November 2026). Version 1.0 was fixed on 27 November 2026.
 
 These rules are fixed **before** any live result is known, so that the method
 cannot be chosen afterwards to make the results look better. The commit date of
@@ -21,29 +21,50 @@ rules in section 8.
 - **Broker:** Trading 212. The full account history is not used: it contains
   the restructuring from about 145 to 55 positions before inception.
 - **Opening positions:** the number of shares per position on 31 October 2026.
-  They are derived once from a snapshot of the current quantities, minus the
-  net purchases between 1 November 2026 and the snapshot date taken from the
-  broker export. The snapshot is stored with its date and is not changed
+  They are derived once from a snapshot of the quantities, minus the net
+  purchases between 1 November 2026 and the snapshot time taken from the
+  broker export. The snapshot was taken on 27 November 2026 after the US close
+  (`quantities_20261127.xlsx`). It is stored with its date and is not changed
   afterwards.
 - **Transactions from 1 November 2026** come from the Trading 212 export:
   buys, sells, deposits, withdrawals, dividends, interest on cash, fees and
   taxes.
 - **Cash** in the account is part of the portfolio. Uninvested deposits count
   as cash at 0% return until invested; interest on cash counts as income.
+- **Opening cash:** the cash on 31 October 2026 is derived in the same way as
+  the opening positions: the cash recorded on the first measurement date
+  (inside and outside the pies) minus the net cash effect of all transactions
+  between 1 November 2026 and that date. As a consequence, the cash comparison
+  of the first measurement date agrees by construction; the first independent
+  cash comparison is on the second measurement date.
 - **Prices:** closing price in the listing currency on the last trading day on
   or before the valuation date (Yahoo Finance, with the same jump and spike
-  checks as notebook `02`).
+  checks as notebook `02` in version 1.0: a daily return above 40% is flagged,
+  and a daily return above 15% followed by an opposite move that undoes more
+  than half of it is flagged as a possible spike).
 - **Exchange rates:** ECB reference rate of the last ECB business day on or
   before the valuation date. The difference in timing with US closing prices is
   a known source of noise.
 - **Valuation:** reconstructed positions × closing price × ECB rate, on every
   trading day.
-- **Reconciliation:** on every measurement date the total value and the value
-  of each of the six pies, as shown in the Trading 212 app, are recorded. The
-  reconstructed values are compared with them. A difference above **0.5%** in
-  total or **1%** for a pie is investigated before results are reported, and
-  the cause is logged. The check per pie catches errors that cancel out in the
-  total.
+- **Reconciliation:** on every measurement date, between 22:30 and 23:00
+  Amsterdam time (after the US close), the following values as shown in the
+  Trading 212 app are recorded: the total value, the value of each of the six
+  pies, the cash inside each pie and the cash outside the pies. The value of a
+  pie in the app includes the cash inside that pie.
+  - *Total:* the reconstructed total value (positions and cash, both
+    reconstructed from the opening position and the broker export) is
+    compared with the recorded total.
+  - *Per pie:* the broker export does not show in which pie cash is held, so
+    the reconstructed value of a pie is its reconstructed positions plus the
+    recorded cash inside that pie. The check per pie therefore tests the
+    positions; cash is tested in the total.
+  - *Cash:* the reconstructed cash is compared with the recorded cash (inside
+    and outside the pies), and the difference is reported.
+
+  A difference above **0.5%** in total or **1%** for a pie is investigated
+  before results are reported, and the cause is logged. The check per pie
+  catches errors that cancel out in the total.
 
 ## 3. Return measures
 
@@ -67,12 +88,17 @@ rules in section 8.
 
 1. **Portfolio versus benchmarks:** the main benchmark (50% IWDA, 35% CMOD,
    15% EIMI, rebalanced monthly) and the look-through benchmark per pie, as
-   defined in notebook `04`.
-2. **Portfolio versus model portfolio:** the target weights, rebalanced to
-   target at every month-end close, without costs. The difference measures
+   defined in notebook `04` in version 1.0 and rebalanced monthly: Kwaliteit
+   100% IWQU; Thematisch 100% IWDA; AI Boom 100% AIQU; Energie 70% WNRG and
+   30% NUCL; Mijnbouw 65% GDX and 35% COPX; Multipolaire Wereldorde 100% EIMI.
+2. **Portfolio versus model portfolio:** the target weights that apply on each
+   date (section 8), rebalanced to target at every month-end close, without
+   costs. The difference measures
    implementation: deviation from target weights, timing of deposits and costs.
 3. **Weight deviation per pie** against the target weight and the bands of the
-   DCA rules in the workbook.
+   DCA rules, copied unchanged from the workbook into `config/portfolio.yaml`.
+   The weight of a pie is its reconstructed value (section 2) divided by the
+   reconstructed total value.
 
 Known asymmetry: benchmark and model returns are total returns before
 withholding tax (Yahoo adjusted close), while the portfolio is measured after
@@ -111,11 +137,14 @@ tax and costs. This works slightly against the portfolio and is not corrected.
 - **Method changes** apply only to measurement dates after the change, never
   to earlier ones. They raise the version number of this file and are
   described below.
-- Changes to holdings or target weights are logged in the decision log of the
-  workbook. Benchmarks are not changed because of results.
+- Changes to holdings or target weights are logged as a new version in
+  `config/portfolio.yaml`, with the date from which they apply and the reason,
+  and committed before the analysis is run on them. Benchmarks are not changed
+  because of results.
 
 ## Change log
 
 | Version | Date | Change |
 |---|---|---|
 | 1.0 | 2026-11-27 | First version, before the first measurement date |
+| 1.1 | 2026-11-29 | Before the first measurement date. Added how opening cash is derived; the recording time; recording of cash inside each pie; how pie values are reconstructed; the cash comparison. References to notebooks and the workbook replaced by the definitions they contained, or by their new location (no change in method). Snapshot file renamed from `quantities_20261128.xlsx` to `quantities_20261127.xlsx` to match the date it was taken; quantities unchanged, no trades in between (checked against the broker export by the tool). Written while the November result was already partly visible in the app. |
