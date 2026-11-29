@@ -81,7 +81,7 @@
                           [
                             {
                               "Literal": {
-                                "Value": "'ES 1d'"
+                                "Value": "'VaR 1d'"
                               }
                             }
                           ]
@@ -110,5 +110,23 @@
       ]
     },
     "drillFilterOtherVisuals": true
+  },
+  "filterConfig": {
+    "filters": [
+      {
+        "name": "6bb2468f7b98175bdd58",
+        "field": {
+          "Column": {
+            "Expression": {
+              "SourceRef": {
+                "Entity": "fact_var"
+              }
+            },
+            "Property": "measure"
+          }
+        },
+        "type": "Categorical"
+      }
+    ]
   }
 }
