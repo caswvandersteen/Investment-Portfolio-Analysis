@@ -147,7 +147,14 @@ The ECB currency list is derived from the instruments.
 
 ### 3.4 `data/reference/` (tracked, public, never amounts)
 
-- `price_overrides.csv`: unchanged.
+- `price_overrides.csv`: same format. Step 2 added two corrections after the
+  baseline (INDO.PA 2020-03-13 and IKSA.L 2020-03-16, both bad prints checked
+  against a second and a third source; decided by Cas). The golden tests keep
+  using the file as the baseline used it; the effect of later corrections is
+  tested and reported separately.
+- `price_flags_reviewed.csv` (added in step 2): moves flagged by the jump or
+  spike check that were checked and are real, with the flagged return and the
+  reason. A flagged move that is neither corrected nor reviewed stops the run.
 - `live_corrections.csv`: corrections of live data (rules section 8). The
   description never contains quantities or amounts.
 - `reconciliation_notes.csv`: measurement date, item, difference in percent,
@@ -193,9 +200,15 @@ tests/                     unit, golden and end-to-end tests
 `data/processed/`):
 
 1. Configuration → instruments, current holdings, portfolio versions.
-2. Market data → raw downloads stored per run date in
-   `data/processed/raw/<date>/` (Yahoo Close and Adj Close, ECB FX, €STR, HICP,
-   FRED); quality checks; EUR returns (total and price); coverage.
+2. Market data → raw downloads stored per download in
+   `data/processed/raw/<YYYYMMDD-HHMM>/` (Yahoo Close and Adj Close, ECB FX,
+   €STR, HICP, FRED), named after the local date and time the download
+   started, so an early download does not block a later one on the same day
+   (decided by Cas in build step 2); quality checks; EUR returns (total and
+   price); coverage. Results in `data/processed/market/`, written only when
+   no check fails. Until step 4
+   the notebooks keep their own outputs in `data/processed/` and are not
+   affected.
 3. Model → backtest returns, pie returns, performance tables, real returns.
 4. Risk → correlation, real-rate sensitivity, VaR/ES and backtest, risk
    contribution, stress tests, currency risk, scenarios, Taiwan shock.
@@ -206,8 +219,8 @@ tests/                     unit, golden and end-to-end tests
 - Yahoo's Adj Close is rescaled backwards after every dividend. Never append
   new Adj Close values to an older download: download the full history every
   run and keep each run's raw download.
-- `--offline <date>` runs from a stored raw download without network. The
-  golden tests use it.
+- `--offline <YYYYMMDD-HHMM>` runs from a stored raw download without
+  network. The golden tests use the same processing.
 - Live valuation uses Close; benchmarks and the model portfolio use Adj Close
   (the known asymmetry of rules section 4).
 - Checks flag and stop; they never repair. Missing or stale data stops the run
@@ -231,8 +244,10 @@ tests/                     unit, golden and end-to-end tests
   in a version exists in the instruments. `--online` also checks every price
   symbol: it exists, its currency matches the configuration, and its first date
   (and whether a proxy is needed for the backtest start).
-- `portfolio data`: downloads and checks market data.
-- `portfolio run`: stages 1 to 5; `--offline <date>` uses a stored download.
+- `portfolio data`: downloads and checks market data; `--offline
+  <YYYYMMDD-HHMM>` processes a stored raw download without network.
+- `portfolio run`: stages 1 to 5; `--offline <YYYYMMDD-HHMM>` uses a stored
+  download.
 - `portfolio live --date YYYY-MM-DD`: live measurement up to a measurement
   date. Private results go to `output/live/<date>/`; the public report goes
   to `docs/live/<YYYY-MM>.md`.
@@ -334,7 +349,12 @@ when reported numbers are affected → Cas approves → commit by file name.
 3. **Live measurement.** Section 6; the first report covers November 2026.
    Independent review.
 4. **Model analysis and Power BI export.** Stages 3 to 5. *Golden test:*
-   every Power BI table equal to the baseline. Notebooks 01 to 06 replaced by
+   every Power BI table equal to the baseline (with the baseline's price
+   overrides; the effect of the two corrections of step 2 on LYXI, IUSS and
+   the portfolio is reported to Cas as an explained difference: the return
+   over the corrected days is unchanged, but daily returns change, so
+   volatility, VaR/ES, the VaR backtest and correlations move). Notebooks
+   01 to 06 replaced by
    notebooks that only read outputs. Independent review.
 5. **Clean-up.** Price list, README rewrite (including D2), removal of SQLite
    and old notebooks, update of `CLAUDE.md`.
@@ -347,6 +367,10 @@ read-only key that is never committed, scheduled runs.
 
 Decided by Cas when they come up:
 
-- The threshold for days on which a missing return becomes 0.
+- The threshold for days on which a missing return becomes 0 (0 days on the
+  baseline of 29 November 2026).
+- A new HICP source before step 4: the ECB discontinued the ICP dataset on
+  4 February 2026, so the current series and the real returns end in December
+  2025 (found in step 2; until then the stale-data check warns).
 - Price source and valuation time for gold, silver and bitcoin.
 - Whether Power BI gets live pages.

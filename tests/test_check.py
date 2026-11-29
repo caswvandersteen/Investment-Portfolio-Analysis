@@ -292,6 +292,42 @@ def test_override_for_unknown_symbol(config_copy):
     assert_reported(config_copy, "XXX.L is not a price or proxy symbol in instruments.csv")
 
 
+# ---------------------------------------------------------------------------- price_flags_reviewed.csv
+
+def add_review(root: Path, line: str) -> None:
+    path = root / "reference" / "price_flags_reviewed.csv"
+    path.write_text(path.read_text(encoding="utf-8") + line + "\n", encoding="utf-8", newline="\n")
+
+
+@pytest.mark.parametrize("line, text", [
+    ('XXX.L,2020-03-13,0.15,real,"test"', "XXX.L is not a price or proxy symbol in instruments.csv"),
+    ('MSFT,13-03-2020,0.15,real,"test"', "date '13-03-2020' is not a date (YYYY-MM-DD)"),
+    ('MSFT,2020-03-13,0.15,real,"test"', "MSFT 2020-03-13 is reviewed twice"),
+    ('MSFT,2021-03-13,15%,real,"test"', "return '15%' is not a number"),
+    ('MSFT,2021-03-13,0.15,ok,"test"', "verdict 'ok' must be one of ['real']"),
+    ("MSFT,2021-03-13,0.15,real,", "reason is empty"),
+    ('WNRG.L,2020-03-17,0.45,real,"test"', "WNRG.L 2020-03-17 is also dropped in price_overrides.csv"),
+])
+def test_reviewed_flag_mistakes(config_copy, line, text):
+    add_review(config_copy, line)
+    assert_reported(config_copy, text)
+
+
+def test_symbol_with_two_currencies(config_copy):
+    set_cell(config_copy, "WNRG", "price_currency", "GBp")  # WNRG.L is also the proxy of WENS, in USD
+    assert_reported(config_copy, "symbol WNRG.L has more than one currency: ['GBp', 'USD']")
+
+
+def test_reviewed_flags_file_is_required(config_copy):
+    (config_copy / "reference" / "price_flags_reviewed.csv").unlink()
+    assert_reported(config_copy, "price_flags_reviewed.csv: file not found")
+
+
+def test_new_data_checks_must_be_positive(config_copy):
+    edit(config_copy / "config" / "analysis.yaml", "max_stale_days: 5", "max_stale_days: 0")
+    assert_reported(config_copy, "data_checks.max_stale_days: must be above 0")
+
+
 # ---------------------------------------------------------------------------- --online, with a fake Yahoo
 
 def fake_yahoo(overrides: dict | None = None):

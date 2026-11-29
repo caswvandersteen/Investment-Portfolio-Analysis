@@ -18,6 +18,10 @@ data_checks:
   jump_threshold: 0.4   # daily move that is flagged for review
   spike_threshold: 0.15   # move that is flagged if it reverses the next day
   spike_reversal_share: 0.5   # ... by more than this share of the move
+  # Added in build step 2 (Cas, 29 November 2026); not in the notebooks of version 1.0
+  max_stale_days: 5   # stop if a price, ECB rate, EUR STR or FRED value is older than this many business days
+  hicp_max_stale_months: 3   # warn if the latest HICP month is older than this (monthly, published with a lag)
+  review_return_tolerance: 0.005   # warn if a reviewed move now differs from the reviewed return by more than this
 
 checks:
   tolerance: 1.0e-09   # sums of weights and currency splits

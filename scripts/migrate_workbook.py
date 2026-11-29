@@ -3,7 +3,9 @@
 Build step 1 of docs/tool_design.md. After this migration the files in config/
 are the single source of the portfolio (decision D1); the workbook is no
 longer an input. This script is kept to show how config/ was derived, and is
-removed in build step 5.
+removed in build step 5. Since the migration, config/ is edited by hand (step 2
+added three data checks to analysis.yaml), so running it again no longer
+reproduces config/ and would overwrite those changes.
 
 Sources:
 - the six pie sheets and the Portfolio sheet of data/raw/portfolio_20261031.xlsx

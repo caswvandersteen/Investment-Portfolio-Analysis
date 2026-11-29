@@ -22,6 +22,7 @@ import pandas as pd
 from .config import (
     ECON_COLUMNS,
     LIVE_INCEPTION,
+    NUMBER,
     Config,
     ConfigError,
     PortfolioVersion,
@@ -104,7 +105,9 @@ def isin_problem(isin: str) -> str | None:
     return None
 
 
-class _Collector:
+class Collector:
+    """Collects findings; shared by `portfolio check` and the pipeline stages."""
+
     def __init__(self):
         self.findings: list[Finding] = []
 
@@ -122,7 +125,7 @@ def _row_loc(row) -> str:
     return f"instruments.csv line {row['line']} ({row['instrument_id']})"
 
 
-def _check_instruments(inst: pd.DataFrame, tol: float, out: _Collector) -> None:
+def _check_instruments(inst: pd.DataFrame, tol: float, out: Collector) -> None:
     ids = inst["instrument_id"]
     for _, row in inst[ids.isna()].iterrows():
         out.error(f"instruments.csv line {row['line']}", "instrument_id is empty")
@@ -178,7 +181,7 @@ def _check_instruments(inst: pd.DataFrame, tol: float, out: _Collector) -> None:
             _check_holding_row(row, loc, tol, out)
 
 
-def _check_holding_row(row, loc: str, tol: float, out: _Collector) -> None:
+def _check_holding_row(row, loc: str, tol: float, out: Collector) -> None:
     for col in HOLDING_TEXT_COLUMNS:
         if pd.isna(row[col]):
             out.error(loc, f"{col} is empty")
@@ -205,7 +208,7 @@ def _check_holding_row(row, loc: str, tol: float, out: _Collector) -> None:
         out.error(loc, f"dividend_yield {row['dividend_yield']} is empty or outside 0 to 0.2")
 
 
-def _check_weights(weights: dict, loc: str, what: str, tol: float, out: _Collector) -> None:
+def _check_weights(weights: dict, loc: str, what: str, tol: float, out: Collector) -> None:
     for key, w in weights.items():
         if not 0 < w <= 1:
             out.error(loc, f"{what} weight of {key} is {w} (must be above 0 and at most 1)")
@@ -214,7 +217,7 @@ def _check_weights(weights: dict, loc: str, what: str, tol: float, out: _Collect
         out.error(loc, f"{what} weights sum to {total:.6f} (expected 1)")
 
 
-def _check_components(weights: dict, loc: str, inst: pd.DataFrame, out: _Collector) -> None:
+def _check_components(weights: dict, loc: str, inst: pd.DataFrame, out: Collector) -> None:
     roles = inst.drop_duplicates("instrument_id").set_index("instrument_id")["instrument_role"]
     for component in weights:
         if component not in roles.index:
@@ -223,7 +226,7 @@ def _check_components(weights: dict, loc: str, inst: pd.DataFrame, out: _Collect
             out.error(loc, f"benchmark component {component} has role {roles[component]}")
 
 
-def _check_version(v: PortfolioVersion, inst: pd.DataFrame, tol: float, out: _Collector) -> None:
+def _check_version(v: PortfolioVersion, inst: pd.DataFrame, tol: float, out: Collector) -> None:
     loc = f"portfolio.yaml version {v.version}"
     if not v.reason or not v.reason.strip():
         out.error(loc, "reason is empty")
@@ -288,7 +291,7 @@ def _check_version(v: PortfolioVersion, inst: pd.DataFrame, tol: float, out: _Co
                 out.warn(f"{loc} pie {pie.name}", f"{holding} weight in portfolio {weight:.2%} is below the minimum of {rules['min_position_weight']:.2%}")
 
 
-def _check_portfolio(cfg: Config, tol: float, out: _Collector) -> None:
+def _check_portfolio(cfg: Config, tol: float, out: Collector) -> None:
     p, inst = cfg.portfolio, cfg.instruments
     _check_weights(p.main_benchmark, "portfolio.yaml main_benchmark", "benchmark", tol, out)
     _check_components(p.main_benchmark, "portfolio.yaml main_benchmark", inst, out)
@@ -313,7 +316,7 @@ def _check_portfolio(cfg: Config, tol: float, out: _Collector) -> None:
             out.warn(_row_loc(row), "holding is not in any portfolio version")
 
 
-def _check_analysis(cfg: Config, out: _Collector) -> None:
+def _check_analysis(cfg: Config, out: Collector) -> None:
     a = cfg.analysis
     loc = "analysis.yaml"
     for section in ["subperiods", "stress_windows"]:
@@ -328,7 +331,10 @@ def _check_analysis(cfg: Config, out: _Collector) -> None:
             out.error(f"{loc} var", f"confidence level {level} is not between 0 and 1")
     if not 0 < a["var"]["ewma_lambda"] < 1:
         out.error(f"{loc} var.ewma_lambda", "must be between 0 and 1")
-    positive = [("data_checks", "max_fill_days"), ("var", "month_days"), ("var", "recent_days"), ("var", "n_simulations"),
+    if not 0 < a["data_checks"]["review_return_tolerance"] < 0.05:
+        out.error(f"{loc} data_checks.review_return_tolerance", "must be above 0 and below 0.05")
+    positive = [("data_checks", "max_fill_days"), ("data_checks", "max_stale_days"), ("data_checks", "hicp_max_stale_months"),
+                ("var", "month_days"), ("var", "recent_days"), ("var", "n_simulations"),
                 ("var", "rolling_window_days"), ("var", "ewma_seed_days"), ("rolling", "correlation_weeks"), ("rolling", "volatility_days")]
     for section, key in positive:
         if a[section][key] <= 0:
@@ -358,7 +364,7 @@ def _check_analysis(cfg: Config, out: _Collector) -> None:
             out.error(f"{loc} drivers.map", f"no driver for category {category!r} {vtext}")
 
 
-def _check_overrides(path: Path, inst: pd.DataFrame, out: _Collector) -> None:
+def _check_overrides(path: Path, inst: pd.DataFrame, out: Collector) -> None:
     loc = f"{path.parent.name}/{path.name}"
     if not path.exists():
         out.error(loc, "file not found")
@@ -391,7 +397,71 @@ def _check_overrides(path: Path, inst: pd.DataFrame, out: _Collector) -> None:
             out.error(rloc, "start_date is after end_date")
 
 
-def _check_online(cfg: Config, check_symbol: Callable, pause: float, out: _Collector) -> pd.DataFrame:
+REVIEW_VERDICTS = {"real"}
+
+
+def _check_symbol_currencies(inst: pd.DataFrame, out: Collector) -> None:
+    """A Yahoo symbol used more than once (as a price and as a proxy) must have one currency everywhere."""
+    uses = pd.concat([
+        inst[["price_symbol", "price_currency"]].set_axis(["symbol", "currency"], axis=1),
+        inst[["proxy_symbol", "proxy_currency"]].dropna(subset=["proxy_symbol"]).set_axis(["symbol", "currency"], axis=1),
+    ])
+    for symbol, currencies in uses.groupby("symbol")["currency"]:
+        if currencies.nunique(dropna=False) > 1:
+            out.error("instruments.csv", f"symbol {symbol} has more than one currency: {sorted(currencies.astype(str).unique())}")
+
+
+def _check_reviewed_flags(path: Path, overrides_path: Path, inst: pd.DataFrame, out: Collector) -> None:
+    """price_flags_reviewed.csv: moves flagged by the jump or spike check that were checked and are real."""
+    loc = f"{path.parent.name}/{path.name}"
+    if not path.exists():
+        out.error(loc, "file not found; it is required, even when it has only the header line")
+        return
+    try:
+        reviewed = pd.read_csv(path, keep_default_na=False, na_values=[""], dtype="str")
+    except (pd.errors.ParserError, UnicodeDecodeError) as exc:
+        out.error(loc, f"cannot be read: {exc}")
+        return
+    expected = ["yahoo_symbol", "date", "return", "verdict", "reason"]
+    if list(reviewed.columns) != expected:
+        out.error(loc, f"columns must be {expected}")
+        return
+    known = set(inst["price_symbol"].dropna()) | set(inst["proxy_symbol"].dropna())
+    dropped = set()
+    if overrides_path.exists():
+        try:
+            o = pd.read_csv(overrides_path, dtype="str")
+            for symbol, start, end in zip(o["yahoo_symbol"], o["start_date"], o["end_date"]):
+                d, e = dt.date.fromisoformat(start), dt.date.fromisoformat(end)
+                while d <= e:
+                    dropped.add((symbol, d))
+                    d += dt.timedelta(days=1)
+        except (ValueError, KeyError, TypeError, pd.errors.ParserError):
+            pass  # reported by _check_overrides
+    seen = set()
+    for i, row in enumerate(reviewed.itertuples(index=False), start=2):
+        rloc = f"{loc} line {i}"
+        if row.yahoo_symbol not in known:
+            out.error(rloc, f"{row.yahoo_symbol} is not a price or proxy symbol in instruments.csv")
+        try:
+            date = dt.date.fromisoformat(str(row.date))
+        except ValueError:
+            out.error(rloc, f"date {row.date!r} is not a date (YYYY-MM-DD)")
+            continue
+        if (row.yahoo_symbol, date) in seen:
+            out.error(rloc, f"{row.yahoo_symbol} {date} is reviewed twice")
+        seen.add((row.yahoo_symbol, date))
+        if (row.yahoo_symbol, date) in dropped:
+            out.error(rloc, f"{row.yahoo_symbol} {date} is also dropped in price_overrides.csv; a price is either corrected or real")
+        if pd.isna(row[2]) or not NUMBER.match(str(row[2])):
+            out.error(rloc, f"return {row[2]!r} is not a number (the flagged daily return in EUR, for example -0.1587)")
+        if row.verdict not in REVIEW_VERDICTS:
+            out.error(rloc, f"verdict {row.verdict!r} must be one of {sorted(REVIEW_VERDICTS)}")
+        if pd.isna(row.reason) or not str(row.reason).strip():
+            out.error(rloc, "reason is empty")
+
+
+def _check_online(cfg: Config, check_symbol: Callable, pause: float, out: Collector) -> pd.DataFrame:
     """Look up every price and proxy symbol on Yahoo; returns one row per symbol."""
     inst = cfg.instruments
     start = cfg.analysis["backtest"]["start"]
@@ -442,7 +512,7 @@ def _check_online(cfg: Config, check_symbol: Callable, pause: float, out: _Colle
 def run_checks(config_dir: Path, reference_dir: Path, online: bool = False,
                check_symbol: Callable | None = None, pause: float = 0.5) -> CheckResult:
     """All checks on config/ (and price_overrides.csv); with online=True also on Yahoo."""
-    out = _Collector()
+    out = Collector()
     try:
         cfg = load_config(Path(config_dir))
     except ConfigError as exc:
@@ -454,6 +524,8 @@ def run_checks(config_dir: Path, reference_dir: Path, online: bool = False,
     _check_instruments(cfg.instruments, tol, out)
     _check_portfolio(cfg, tol, out)
     _check_overrides(Path(reference_dir) / "price_overrides.csv", cfg.instruments, out)
+    _check_symbol_currencies(cfg.instruments, out)
+    _check_reviewed_flags(Path(reference_dir) / "price_flags_reviewed.csv", Path(reference_dir) / "price_overrides.csv", cfg.instruments, out)
     # The analysis checks build the holdings table, which needs a consistent instruments and portfolio
     if not out.findings or all(f.level != "ERROR" for f in out.findings):
         _check_analysis(cfg, out)
@@ -463,6 +535,6 @@ def run_checks(config_dir: Path, reference_dir: Path, online: bool = False,
     symbols = None
     if online:
         if check_symbol is None:
-            from .market_data import check_symbol
+            from .data.yahoo import check_symbol
         symbols = _check_online(cfg, check_symbol, pause, out)
     return CheckResult(out.findings, cfg, symbols)

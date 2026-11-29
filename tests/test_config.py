@@ -143,8 +143,9 @@ def test_analysis_settings_match_notebooks(cfg):
     assert a["stress_windows"] == {k: to_dates(w) for k, w in nb05["STRESS_WINDOWS"].items()}
     assert a["scenarios"] == nb05["WORLDS"]
     assert a["taiwan"]["usd_move"] == nb05["USD_MOVE"]
-    assert a["data_checks"] == {"max_fill_days": nb02["MAX_FILL_DAYS"], "jump_threshold": nb02["JUMP_THRESHOLD"],
-                                "spike_threshold": nb02["SPIKE_THRESHOLD"], "spike_reversal_share": 0.5}
+    migrated = ["max_fill_days", "jump_threshold", "spike_threshold", "spike_reversal_share"]  # the rest was added in step 2
+    assert {k: a["data_checks"][k] for k in migrated} == {"max_fill_days": nb02["MAX_FILL_DAYS"], "jump_threshold": nb02["JUMP_THRESHOLD"],
+                                                          "spike_threshold": nb02["SPIKE_THRESHOLD"], "spike_reversal_share": 0.5}
     var = a["var"]
     assert (var["month_days"], var["confidence"], var["n_simulations"], var["seed"]) == (
         nb05["MONTH_DAYS"], nb05["CONFIDENCE"], nb05["N_SIMULATIONS"], nb05["SEED"])

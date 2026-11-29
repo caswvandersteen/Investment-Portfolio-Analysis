@@ -344,7 +344,8 @@ ANALYSIS_SCHEMA = {
     "backtest": {"start": "date"},
     "subperiods": "windows",
     "stress_windows": "windows",
-    "data_checks": {"max_fill_days": "int", "jump_threshold": "number", "spike_threshold": "number", "spike_reversal_share": "number"},
+    "data_checks": {"max_fill_days": "int", "jump_threshold": "number", "spike_threshold": "number", "spike_reversal_share": "number",
+                    "max_stale_days": "int", "hicp_max_stale_months": "int", "review_return_tolerance": "number"},
     "checks": {"tolerance": "number"},
     "var": {
         "month_days": "int", "confidence": "numbers", "recent_days": "int", "n_simulations": "int", "seed": "int",
