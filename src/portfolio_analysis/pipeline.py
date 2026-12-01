@@ -2,7 +2,7 @@
 
 Build step 2 adds the market-data stage:
 
-    download_market_data   Yahoo, ECB (FX, EUR STR, HICP) and FRED -> data/processed/raw/<YYYYMMDD-HHMM>/
+    download_market_data   Yahoo, ECB (FX, EUR STR), Eurostat (HICP) and FRED -> data/processed/raw/<YYYYMMDD-HHMM>/
     process_market_data    a raw folder -> checked prices, rates and EUR returns (in memory)
     write_market_data      the results -> data/processed/market/*.parquet
     write_manifest         output/runs/<timestamp>/manifest.json
@@ -42,7 +42,7 @@ import pandas as pd
 from . import sql
 from .check import Collector, Finding
 from .config import Config, build_holdings, ecb_currencies
-from .data import ecb, fred, quality, raw
+from .data import ecb, eurostat, fred, quality, raw
 from .data.eur import apply_overrides, ticker_returns, to_eur
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -65,7 +65,7 @@ MARKET_FILES = {
 }
 
 HICP_NOTE = ("the ECB discontinued this HICP series on 4 February 2026 (Eurostat method change); "
-             "real returns end in the last month shown. A new source is decided before build step 4")
+             "real returns end in the last month shown. Since build step 4 a new download takes the HICP from Eurostat")
 
 
 def _rel(path: Path) -> str:
@@ -230,11 +230,11 @@ def download_market_data(cfg: Config, raw_root: Path, now: dt.datetime,
         close.to_parquet(folder / "yahoo_close.parquet")
         adj_close.to_parquet(folder / "yahoo_adj_close.parquet")
 
-        log("Downloading ECB exchange rates, EUR STR, HICP and the FRED real yield ...")
+        log("Downloading ECB exchange rates and EUR STR, the Eurostat HICP and the FRED real yield ...")
         urls = {
             "ecb_fx": ecb.fx_url(ecb_currencies(cfg.instruments), start),
             "estr": ecb.estr_url(start),
-            "hicp": ecb.hicp_url(start),
+            "hicp": eurostat.hicp_url(start),  # the ECB series ended in December 2025 (Cas, build step 4, E1)
             "fred_dfii10": fred.DFII10_URL,
         }
         for name, url in urls.items():
@@ -354,7 +354,8 @@ def process_market_data(cfg: Config, raw_folder: Path, reference_dir: Path, as_o
     md.fx, md.estr, md.hicp, md.real_yield = parsed.fx, parsed.estr, parsed.hicp, parsed.real_yield
     months = quality.months_between(md.hicp.dropna().index.max(), pd.Period(md.last_dates["yahoo"], freq="M"))
     if months > checks["hicp_max_stale_months"]:
-        out.warn("HICP", f"the latest month is {md.hicp.dropna().index.max()}, {months} months before the latest price; {HICP_NOTE}")
+        note = HICP_NOTE if not eurostat.is_eurostat(data.urls.get("hicp", "")) else "Eurostat publishes the HICP about a month after the month ends; check the download"
+        out.warn("HICP", f"the latest month is {md.hicp.dropna().index.max()}, {months} months before the latest price; {note}")
 
     # Price overrides (documented corrections), applied before any calculation
     overrides = read_overrides(Path(reference_dir) / "price_overrides.csv")

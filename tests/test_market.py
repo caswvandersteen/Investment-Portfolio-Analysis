@@ -270,7 +270,7 @@ def fake_sources():
     close = pd.read_parquet(BASELINE / "raw" / "yahoo_close.parquet")
     adj = pd.read_parquet(BASELINE / "raw" / "yahoo_adj_close.parquet")
     check = pd.read_parquet(BASELINE / "raw" / "yahoo_symbol_check.parquet").drop_duplicates("yahoo_symbol").set_index("yahoo_symbol")
-    by_key = {"/EXR/": "ecb_fx", "/EST/": "estr", "/ICP/": "hicp", "fredgraph": "fred_dfii10"}
+    by_key = {"/EXR/": "ecb_fx", "/EST/": "estr", "/ICP/": "hicp", "prc_hicp_minr": "hicp", "fredgraph": "fred_dfii10"}  # the baseline HICP stands in for Eurostat
 
     def check_symbol(symbol, start):
         r = check.loc[symbol]

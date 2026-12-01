@@ -5,10 +5,10 @@ a download, so a stored raw file gives the same result as the original download
 (offline mode). The parsing lines are those of notebooks 02 (FX) and 04 (EUR STR,
 HICP) in version 1.0.
 
-Known limitation: the ECB discontinued the ICP dataset on 4 February 2026,
-when Eurostat changed the HICP method. The series used here ends in December
-2025, so real returns end there too. A new source is a decision for Cas before
-build step 4; the stale-data check reports it until then.
+The ECB discontinued the ICP dataset on 4 February 2026, when Eurostat changed
+the HICP method; that series ends in December 2025. Since build step 4 a new
+download takes the HICP from Eurostat (eurostat.py, D23); the URL builder here
+is kept for the frozen baseline, and parse_hicp reads both downloads.
 """
 
 import datetime as dt

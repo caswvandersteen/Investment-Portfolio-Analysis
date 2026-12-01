@@ -57,6 +57,10 @@ a graphical interface.
 | D20 | Dividends received from 1 November 2026 count as income, also from positions sold before inception (step 3). | Rules sections 2 and 3 as written; the effect is stated in the report. |
 | D21 | Overlapping exports: rows with an ID are kept once per ID (different contents with one ID is an error); rows without an ID once per identical key columns (identical rows inside one export are an error) (step 3). | Trading 212 gives dividends no ID. |
 | D22 | The return of a pie (its positions, without the cash inside it) is defined in rules v1.2 and reported from 31 December 2026 (step 3). | Rules v1.1 required the comparison per pie without defining it; section 8. |
+| D23 | The HICP comes from Eurostat (`prc_hicp_minr`, euro area, 2015 = 100) for the whole series of a new download; the frozen baseline keeps the ECB series it was made with (step 4). | The ECB series ended in December 2025; one source, and over the whole overlap (December 2018 to December 2025) the two differ by at most 0.02 index points. |
+| D24 | Step 4 in two parts, each reviewed and committed: 4a model and risk stages; 4b Power BI export, `portfolio run`, new notebooks and the explained differences. | Smaller pieces give a sharper review. |
+| D25 | Notebook 03 (rewritten on DuckDB) and the removal of SQLite move to step 5. | Step 5 already removes SQLite; notebook 03 needs it until then. |
+| D26 | The values notebooks 04 and 05 only displayed (section 7) become extra outputs in step 4b, read by the new notebooks and not exported to Power BI. | Notebooks that only read outputs would otherwise lose them. |
 
 ## 3. Input
 
@@ -207,7 +211,7 @@ config/                    portfolio definition (tracked, public)
 src/portfolio_analysis/
   config.py                load and validate config files
   check.py                 checks behind `portfolio check`
-  data/                    Yahoo, ECB (FX, €STR, HICP), FRED; quality checks;
+  data/                    Yahoo, ECB (FX, €STR), Eurostat (HICP), FRED; quality checks;
                            EUR conversion; proxy splicing
   model/                   backtest, performance, risk, scenarios
   live/                    broker (current broker.py), positions, cash,
@@ -350,6 +354,14 @@ results. Known changes, all keeping results identical:
 - The reconciliations with the workbook's `Archief` and `Koersdata` sheets
   (notebook 04) leave the pipeline; their current results are kept as a dated,
   frozen record.
+- Values the notebooks only displayed, never stored, are not made by the
+  stages of step 4a: the correlation of block A with block B (full period and
+  per sub-period), the next-day 99% VaR and current EWMA volatility, the
+  currency exposure by listing and economic view with its FX volatility, the
+  2022 check of predicted against actual factor moves, the Taiwan totals per
+  block and for the portfolio (including the USD move), and the real returns
+  per sub-period. In step 4b they become extra outputs for the new notebooks,
+  not exported to Power BI (D26).
 - Notebook 03 moves to `notebooks/learning/` and is rewritten on DuckDB; its
   data-quality queries become checks in `sql/` that the pipeline runs.
 - SQLite is removed after the golden tests pass.
@@ -399,8 +411,13 @@ when reported numbers are affected → Cas approves → commit by file name.
    the portfolio is reported to Cas as an explained difference: the return
    over the corrected days is unchanged, but daily returns change, so
    volatility, VaR/ES, the VaR backtest and correlations move). Notebooks
-   01 to 06 replaced by
-   notebooks that only read outputs. Independent review.
+   01 to 06 replaced by notebooks that only read outputs. Independent review.
+   In two parts (D24): **4a** the model stage (`model/analysis.py`, notebook
+   04) and the risk stage (`model/risk_stage.py`, notebook 05), with the HICP
+   from Eurostat (D23); *golden test:* the 16 tables of notebooks 04 and 05
+   equal to the baseline, exactly. **4b** the Power BI export (notebook 06),
+   `portfolio run`, the new notebooks, and the explained differences with the
+   current data.
 5. **Clean-up.** Price list, README rewrite (including D2), removal of SQLite
    and old notebooks, update of `CLAUDE.md`.
 
@@ -414,9 +431,6 @@ Decided by Cas when they come up:
 
 - The threshold for days on which a missing return becomes 0 (0 days on the
   baseline of 29 November 2026).
-- A new HICP source before step 4: the ECB discontinued the ICP dataset on
-  4 February 2026, so the current series and the real returns end in December
-  2025 (found in step 2; until then the stale-data check warns).
 - Before the report of 31 December 2026: the return of a pie (rules v1.2) is
   reported for the month only; rules section 5 asks for month, year to date
   and since inception. From 31 December all three equal December, so the
