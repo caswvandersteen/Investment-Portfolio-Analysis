@@ -4,10 +4,12 @@
     portfolio check --online                also look up every price and proxy symbol on Yahoo
     portfolio data                          download market data, check it and write data/processed/market/
     portfolio data --offline YYYYMMDD-HHMM  the same from a stored raw download, without network
+    portfolio run                           market data, model, risk and Power BI export (data/processed/model/, output/powerbi/)
+    portfolio run --offline YYYYMMDD-HHMM   the same from a stored raw download, without network
     portfolio live --date YYYY-MM-DD        live measurement up to a measurement date; report in docs/live/
     portfolio live --date ... --draft       the same on uncommitted changes; report only in output/live/
 
-Run it from the repository root. More commands follow in later build steps
+Run it from the repository root. The price list follows in build step 5
 (docs/tool_design.md, section 5).
 """
 
@@ -22,6 +24,7 @@ from . import pipeline
 from .check import CheckResult, Finding, run_checks
 from .config import build_holdings
 from .data import raw
+from .model.analysis import SERIES
 
 LEVEL_ORDER = {"ERROR": 0, "WARN": 1, "INFO": 2}
 
@@ -74,6 +77,46 @@ def _print_findings(findings: list[Finding]) -> None:
         print()
 
 
+INPUT_FILES = ["instruments.csv", "portfolio.yaml", "analysis.yaml"]
+REFERENCE_FILES = ["price_overrides.csv", "price_flags_reviewed.csv"]
+
+
+def _counts(findings: list[Finding]) -> tuple[int, str]:
+    n_err, n_warn = len([f for f in findings if f.level == "ERROR"]), len([f for f in findings if f.level == "WARN"])
+    return n_err, f"{n_warn} warning{'s' if n_warn != 1 else ''}"
+
+
+def _market_data(args: argparse.Namespace, cfg, raw_root: Path, started: dt.datetime) -> pipeline.MarketData:
+    """Download (or take the stored raw folder of --offline) and process; raises raw.RawDataError."""
+    if args.offline:
+        folder = raw_root / args.offline
+    else:
+        folder = pipeline.download_market_data(cfg, raw_root, started)
+        print(f"Raw download stored in {folder}")
+    return pipeline.process_market_data(cfg, folder, Path(args.reference_dir))
+
+
+def _raw_data_failed(exc: Exception, run_dir: Path, command: str, cfg, inputs: list[Path], started: dt.datetime, where: str) -> int:
+    findings = [Finding("ERROR", "Raw data", str(exc))]
+    manifest = pipeline.write_manifest(run_dir, command, cfg, inputs, None, {}, started, findings)
+    print(f"ERROR  {exc}")
+    print(f"Run manifest: {manifest}")
+    print(f"Result: 1 error. Nothing was written to {where}.")
+    return 1
+
+
+def _print_market(cfg, md: pipeline.MarketData) -> None:
+    if md.last_dates:
+        print("Latest data: " + ", ".join(f"{k} {v}" for k, v in md.last_dates.items()))
+    if md.coverage is not None:
+        dates = pd.to_datetime(cfg.analysis["display"]["coverage_dates"])
+        cov = md.coverage.asof(dates)
+        print("Coverage of portfolio weight: " + ", ".join(f"{d.date()} {v:.1%}" for d, v in cov.items())
+              + f", latest {md.coverage.iloc[-1]:.1%}")
+    if md.returns_total is not None:
+        print(f"EUR returns: {md.returns_total.shape[1]} instruments, {md.returns_total.index.min().date()} to {md.returns_total.index.max().date()}")
+
+
 def cmd_data(args: argparse.Namespace) -> int:
     started = dt.datetime.now().astimezone()
     config_dir, reference_dir = Path(args.config_dir), Path(args.reference_dir)
@@ -90,46 +133,89 @@ def cmd_data(args: argparse.Namespace) -> int:
     cfg = result.config
 
     command = "portfolio data" + (f" --offline {args.offline}" if args.offline else "")
-    inputs = [config_dir / n for n in ["instruments.csv", "portfolio.yaml", "analysis.yaml"]]
-    inputs += [reference_dir / n for n in ["price_overrides.csv", "price_flags_reviewed.csv"]]
+    inputs = [config_dir / n for n in INPUT_FILES] + [reference_dir / n for n in REFERENCE_FILES]
     run_dir = pipeline.new_run_dir(Path(args.runs_dir), started)
     try:
-        if args.offline:
-            folder = raw_root / args.offline
-        else:
-            folder = pipeline.download_market_data(cfg, raw_root, started)
-            print(f"Raw download stored in {folder}")
-        md = pipeline.process_market_data(cfg, folder, reference_dir)
+        md = _market_data(args, cfg, raw_root, started)
     except raw.RawDataError as exc:
-        findings = [Finding("ERROR", "Raw data", str(exc))]
-        manifest = pipeline.write_manifest(run_dir, command, cfg, inputs, None, {}, started, findings)
-        print(f"ERROR  {exc}")
-        print(f"Run manifest: {manifest}")
-        print(f"Result: 1 error. Nothing was written to {market_dir}.")
-        return 1
+        return _raw_data_failed(exc, run_dir, command, cfg, inputs, started, str(market_dir))
 
     findings = [f for f in result.findings if f.level != "INFO"] + md.findings
     outputs = {} if md.errors else pipeline.write_market_data(md, market_dir, {"run": pipeline._rel(run_dir), "command": command})
     manifest = pipeline.write_manifest(run_dir, command, cfg, inputs, md, outputs, started, findings)
 
     _print_findings(findings)
-    if md.last_dates:
-        print("Latest data: " + ", ".join(f"{k} {v}" for k, v in md.last_dates.items()))
-    if md.coverage is not None:
-        dates = pd.to_datetime(cfg.analysis["display"]["coverage_dates"])
-        cov = md.coverage.asof(dates)
-        print("Coverage of portfolio weight: " + ", ".join(f"{d.date()} {v:.1%}" for d, v in cov.items())
-              + f", latest {md.coverage.iloc[-1]:.1%}")
-    if md.returns_total is not None:
-        print(f"EUR returns: {md.returns_total.shape[1]} instruments, {md.returns_total.index.min().date()} to {md.returns_total.index.max().date()}")
+    _print_market(cfg, md)
     print(f"Run manifest: {manifest}")
-    n_err, n_warn = len([f for f in findings if f.level == "ERROR"]), len([f for f in findings if f.level == "WARN"])
-    warn_text = f"{n_warn} warning{'s' if n_warn != 1 else ''}"
+    n_err, warn_text = _counts(findings)
     if n_err:
         print(f"Result: {n_err} error{'s' if n_err != 1 else ''}, {warn_text}. Nothing was written to {market_dir}; "
-              "fix the errors and run again" + ("." if args.offline else f" with --offline {folder.name}."))
+              "fix the errors and run again" + ("." if args.offline else f" with --offline {md.raw_folder.name}."))
         return 1
     print(f"Result: OK, {warn_text}. Market data written to {market_dir} ({len(outputs)} files, with run.json).")
+    return 0
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    started = dt.datetime.now().astimezone()
+    config_dir, reference_dir = Path(args.config_dir), Path(args.reference_dir)
+    processed = Path(args.processed_dir)
+    raw_root, market_dir, model_dir, powerbi_dir = processed / "raw", processed / "market", processed / "model", Path(args.powerbi_dir)
+    targets = f"{market_dir}, {model_dir} or {powerbi_dir}"
+    mode = f"offline from {raw_root / args.offline}" if args.offline else "download"
+    print(f"portfolio run ({mode})")
+    print()
+
+    result = run_checks(config_dir, reference_dir)
+    if result.errors:
+        _print_findings(result.findings)
+        print("Result: the configuration has errors (see `portfolio check`); nothing was downloaded, analysed or written.")
+        return 1
+    cfg = result.config
+
+    command = "portfolio run" + (f" --offline {args.offline}" if args.offline else "")
+    inputs = [config_dir / n for n in INPUT_FILES] + [reference_dir / n for n in REFERENCE_FILES]
+    run_dir = pipeline.new_run_dir(Path(args.runs_dir), started)
+    try:
+        md = _market_data(args, cfg, raw_root, started)
+    except raw.RawDataError as exc:
+        return _raw_data_failed(exc, run_dir, command, cfg, inputs, started, targets)
+
+    findings = [f for f in result.findings if f.level != "INFO"] + md.findings
+    analysis, outputs = None, {}
+    if not md.errors:
+        try:
+            analysis = pipeline.analyse(cfg, md)
+        except Exception as exc:  # any failure of a stage stops the run and is recorded in the manifest; nothing is written
+            findings.append(Finding("ERROR", "Analysis", f"{type(exc).__name__}: {exc}"))
+    if analysis is not None:
+        try:
+            outputs = pipeline.write_run(md, analysis, market_dir, model_dir, powerbi_dir, {"run": pipeline._rel(run_dir), "command": command})
+        except OSError as exc:
+            outputs = getattr(exc, "outputs", {})
+            findings.append(Finding("ERROR", "Writing results", f"{exc}. If Power BI Desktop has a file open, close it and run again; "
+                                                                "the manifest lists what was written"))
+    extra = {"hicp_last": str(analysis.model.hicp_last)} if analysis is not None else None
+    manifest = pipeline.write_manifest(run_dir, command, cfg, inputs, md, outputs, started, findings, extra)
+
+    _print_findings(findings)
+    _print_market(cfg, md)
+    n_err, warn_text = _counts(findings)
+    if analysis is not None and not n_err:
+        perf = analysis.model.performance_full
+        for name in [SERIES["monthly"], SERIES["benchmark"]]:
+            p = perf.loc[name]
+            print(f"{name}: {p['ann_return']:.1%} a year, volatility {p['ann_vol']:.1%}, Sharpe {p['sharpe']:.2f}, "
+                  f"max drawdown {p['max_drawdown']:.1%}")
+        print(f"Real returns up to {analysis.model.hicp_last} (the latest HICP month).")
+    print(f"Run manifest: {manifest}")
+    if n_err:
+        print(f"Result: {n_err} error{'s' if n_err != 1 else ''}, {warn_text}. "
+              + ("Nothing was written to " + targets if not outputs else "Not every folder was written; see the manifest")
+              + "; fix the errors and run again" + ("." if args.offline else f" with --offline {md.raw_folder.name}."))
+        return 1
+    print(f"Result: OK, {warn_text}. Written: market data to {market_dir}, model and risk tables to {model_dir}, "
+          f"{len(analysis.powerbi)} Power BI tables to {powerbi_dir}. Refresh the report in Power BI Desktop.")
     return 0
 
 
@@ -227,6 +313,16 @@ def build_parser() -> argparse.ArgumentParser:
     data.add_argument("--processed-dir", default="data/processed", help="folder for raw/ and market/ (default: data/processed)")
     data.add_argument("--runs-dir", default="output/runs", help="folder for run manifests (default: output/runs)")
     data.set_defaults(func=cmd_data)
+
+    run = commands.add_parser("run", help="market data, model, risk and the Power BI export in one run")
+    run.add_argument("--offline", metavar="YYYYMMDD-HHMM", type=_label,
+                     help="use a stored raw download (a folder name in data/processed/raw/) instead of downloading")
+    run.add_argument("--config-dir", default="config", help="folder with the config files (default: config)")
+    run.add_argument("--reference-dir", default="data/reference", help="folder with price_overrides.csv and price_flags_reviewed.csv")
+    run.add_argument("--processed-dir", default="data/processed", help="folder for raw/, market/ and model/ (default: data/processed)")
+    run.add_argument("--powerbi-dir", default="output/powerbi", help="folder the Power BI report reads (default: output/powerbi)")
+    run.add_argument("--runs-dir", default="output/runs", help="folder for run manifests (default: output/runs)")
+    run.set_defaults(func=cmd_run)
 
     live = commands.add_parser("live", help="measure the live portfolio up to a measurement date and write the monthly report")
     live.add_argument("--date", required=True, type=_date, help="the measurement date, a calendar month-end (YYYY-MM-DD)")

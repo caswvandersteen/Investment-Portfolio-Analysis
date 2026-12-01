@@ -34,6 +34,11 @@ class ModelResult:
     performance_pies: pd.DataFrame
     real_returns: pd.DataFrame
     hicp_last: pd.Period | None = None  # the last month of the real returns
+    real_returns_subperiods: pd.DataFrame | None = None  # shown in notebook 04, not stored (D26)
+
+    def extra_tables(self) -> dict[str, pd.DataFrame]:
+        """Values notebook 04 only displayed, stored for the notebooks that read outputs (D26); not exported to Power BI."""
+        return {"real_returns_subperiods": self.real_returns_subperiods}
 
     def tables(self) -> dict[str, pd.DataFrame]:
         """The tables as notebook 04 wrote them to data/processed/."""
@@ -107,12 +112,12 @@ def run_model(cfg: Config, returns_total: pd.DataFrame, estr: pd.Series, hicp: p
     pie_table = pd.DataFrame(pie_rows).T
 
     real_full, last = real_returns(series, rf, hicp, pd.Timestamp(cfg.analysis["backtest"]["start"]).strftime("%Y-%m"))
-    return ModelResult(holdings, rf, series, pd.DataFrame(pie_series), full, subperiods, pie_table, real_full, last)
+    real_sub = real_returns_subperiods(series, rf, hicp, cfg.analysis["subperiods"])
+    return ModelResult(holdings, rf, series, pd.DataFrame(pie_series), full, subperiods, pie_table, real_full, last, real_sub)
 
 
-def real_returns(series: pd.DataFrame, rf: pd.Series, hicp: pd.Series, first_month: str) -> tuple[pd.DataFrame, pd.Period]:
-    """Annualised nominal, inflation and real return from the first month of the backtest to the last month with an HICP value (notebook 04)."""
-    # The HICP must be one value per month without gaps: a missing month would silently empty the table
+def _check_hicp(hicp: pd.Series) -> None:
+    """The HICP must be one value per month without gaps: a missing month would silently empty the table."""
     if not hicp.index.is_unique:
         raise ValueError(f"the HICP has more than one value for {sorted(set(hicp.index[hicp.index.duplicated()].astype(str)))}")
     empty = hicp.index[hicp.isna()]
@@ -121,6 +126,11 @@ def real_returns(series: pd.DataFrame, rf: pd.Series, hicp: pd.Series, first_mon
     expected = pd.period_range(hicp.index.min(), hicp.index.max(), freq="M")
     if len(expected) != len(hicp):
         raise ValueError(f"the HICP misses the months {sorted(set(expected.astype(str)) - set(hicp.index.astype(str)))}; download again")
+
+
+def _real_between(series: pd.DataFrame, rf: pd.Series, hicp: pd.Series):
+    """The function `real_returns(start_month, end_month)` of notebook 04 and the months it can use."""
+    _check_hicp(hicp)
     monthly_wealth = (1 + series.assign(**{"Cash (€STR)": rf})).cumprod().resample("ME").last()
     monthly_wealth.index = monthly_wealth.index.to_period("M")
     months = monthly_wealth.index.intersection(hicp.index)
@@ -139,4 +149,21 @@ def real_returns(series: pd.DataFrame, rf: pd.Series, hicp: pd.Series, first_mon
             "real": (nominal / inflation) ** (1 / n_years) - 1,
         })
 
+    return between, months
+
+
+def real_returns(series: pd.DataFrame, rf: pd.Series, hicp: pd.Series, first_month: str) -> tuple[pd.DataFrame, pd.Period]:
+    """Annualised nominal, inflation and real return from the first month of the backtest to the last month with an HICP value (notebook 04)."""
+    between, months = _real_between(series, rf, hicp)
     return between(first_month, str(months.max())), months.max()
+
+
+def real_returns_subperiods(series: pd.DataFrame, rf: pd.Series, hicp: pd.Series, subperiods: dict) -> pd.DataFrame:
+    """The real returns per sub-period, each ending at the last month with an HICP value at the latest (notebook 04, D26)."""
+    between, months = _real_between(series, rf, hicp)
+    rows = []
+    for label, (start, end) in subperiods.items():
+        end_month = min(pd.Period(pd.Timestamp(end), "M"), months.max())
+        table = between(pd.Timestamp(start).strftime("%Y-%m"), str(end_month)).assign(period=label)
+        rows.append(table.reset_index(names="series"))
+    return pd.concat(rows, ignore_index=True)

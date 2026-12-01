@@ -7,6 +7,11 @@ Build step 2 adds the market-data stage:
     write_market_data      the results -> data/processed/market/*.parquet
     write_manifest         output/runs/<timestamp>/manifest.json
 
+Build step 4 adds the model, risk and export stages:
+
+    analyse                market data -> model and risk tables and the Power BI tables (in memory)
+    write_analysis         -> data/processed/model/*.parquet and output/powerbi/*.parquet
+
 Processing always reads a stored raw folder, also right after a download, so
 `portfolio data --offline <YYYYMMDD-HHMM>` gives exactly the result of the original run.
 The processing steps are those of notebook 02 in version 1.0; the golden tests
@@ -44,6 +49,9 @@ from .check import Collector, Finding
 from .config import Config, build_holdings, ecb_currencies
 from .data import ecb, eurostat, fred, quality, raw
 from .data.eur import apply_overrides, ticker_returns, to_eur
+from .export.powerbi import build_powerbi
+from .model.analysis import ModelResult, run_model
+from .model.risk_stage import run_risk
 
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGES = ["pandas", "numpy", "pyarrow", "yfinance", "duckdb", "pyyaml"]
@@ -443,6 +451,76 @@ def _review_flags(adj_close_eur: pd.DataFrame, close_eur: pd.DataFrame, referenc
 
 # ---------------------------------------------------------------------------- outputs and manifest
 
+# Every output folder is written in two steps: _stage writes file name -> (table, keep index) and run.json to
+# <folder>.tmp; _swap then replaces the folder as a whole. So a folder never mixes two runs, and run.json says
+# which run its files come from.
+
+@dataclass
+class Staged:
+    out_dir: Path
+    tmp: Path
+    hashes: dict[str, str]
+
+
+class WriteError(OSError):
+    """A folder could not be replaced; `outputs` holds the files of the folders that were replaced before it."""
+
+    def __init__(self, message: str, outputs: dict[str, str]):
+        super().__init__(message)
+        self.outputs = outputs
+
+
+def _stage(out_dir: Path, frames: dict[str, tuple[pd.DataFrame, bool]], info: dict) -> Staged:
+    """Write the files and run.json to <out_dir>.tmp; nothing in out_dir changes yet."""
+    out_dir = Path(out_dir)
+    tmp, old = out_dir.with_name(out_dir.name + ".tmp"), out_dir.with_name(out_dir.name + ".old")
+    for folder in (tmp, old):
+        if folder.exists():
+            shutil.rmtree(folder)
+    tmp.mkdir(parents=True)
+    for name, (frame, index) in frames.items():
+        frame.to_parquet(tmp / name, index=index)
+    (tmp / "run.json").write_text(json.dumps(info, indent=2, ensure_ascii=False), encoding="utf-8")
+    return Staged(out_dir, tmp, {name: raw.sha256(tmp / name) for name in [*frames, "run.json"]})
+
+
+def _swap(staged: list[Staged]) -> dict[str, str]:
+    """Replace each folder by its staged copy, in order. A folder that cannot be replaced is restored as it was and
+    stops the swap with a WriteError that lists the folders replaced before it."""
+    outputs: dict[str, str] = {}
+    for s in staged:
+        old = s.out_dir.with_name(s.out_dir.name + ".old")
+        try:
+            if s.out_dir.exists():
+                _rename(s.out_dir, old)
+            try:
+                _rename(s.tmp, s.out_dir)
+            except OSError:
+                if old.exists():
+                    _rename(old, s.out_dir)  # put the previous results back
+                raise
+        except OSError as exc:
+            for rest in staged[staged.index(s):]:
+                shutil.rmtree(rest.tmp, ignore_errors=True)
+            raise WriteError(f"{s.out_dir} could not be replaced ({exc}); it is unchanged", outputs) from exc
+        if old.exists():
+            shutil.rmtree(old, ignore_errors=True)  # a leftover is removed by the next run before it writes
+        outputs.update({f"{_rel(s.out_dir)}/{name}": h for name, h in s.hashes.items()})
+    return outputs
+
+
+def _rename(source: Path, target: Path, attempts: int = 10, wait: float = 0.5) -> None:
+    """Rename a folder; on Windows a virus scanner or file watcher can hold new files for a moment, so retry before giving up."""
+    for attempt in range(attempts):
+        try:
+            source.rename(target)
+            return
+        except PermissionError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(wait)
+
+
 def write_market_data(md: MarketData, out_dir: Path, run_info: dict | None = None) -> dict[str, str]:
     """Write the results to data/processed/market/ for a run without errors; returns file -> SHA-256.
 
@@ -450,14 +528,12 @@ def write_market_data(md: MarketData, out_dir: Path, run_info: dict | None = Non
     every file is written, so market/ never mixes two runs. market/run.json says
     which raw folder and run they come from.
     """
+    return _swap([_stage_market(md, out_dir, run_info)])
+
+
+def _stage_market(md: MarketData, out_dir: Path, run_info: dict | None) -> Staged:
     if md.errors:
         raise ValueError("market data with errors is never written")
-    out_dir = Path(out_dir)
-    tmp, old = out_dir.with_name(out_dir.name + ".tmp"), out_dir.with_name(out_dir.name + ".old")
-    for folder in (tmp, old):
-        if folder.exists():
-            shutil.rmtree(folder)
-    tmp.mkdir(parents=True)
     frames = {
         "series": md.series,
         "close": md.close,
@@ -473,17 +549,57 @@ def write_market_data(md: MarketData, out_dir: Path, run_info: dict | None = Non
         "flags": md.flags,
         "gaps": md.gaps.rename_axis("ticker").reset_index(),
     }
-    for key, frame in frames.items():
-        frame.to_parquet(tmp / MARKET_FILES[key], index=key not in ("series", "flags", "gaps"))
     info = {"raw_folder": _rel(md.raw_folder), "as_of": md.as_of.isoformat(), "last_dates": md.last_dates, **(run_info or {})}
-    (tmp / "run.json").write_text(json.dumps(info, indent=2, ensure_ascii=False), encoding="utf-8")
-    hashes = {name: raw.sha256(tmp / name) for name in [*MARKET_FILES.values(), "run.json"]}
-    if out_dir.exists():
-        out_dir.rename(old)
-    tmp.rename(out_dir)
-    if old.exists():
-        shutil.rmtree(old)
-    return {f"{_rel(out_dir)}/{name}": h for name, h in hashes.items()}
+    return _stage(out_dir, {MARKET_FILES[key]: (frame, key not in ("series", "flags", "gaps")) for key, frame in frames.items()}, info)
+
+
+# ---------------------------------------------------------------------------- model, risk and export (build step 4)
+
+# Tables notebook 04 stored with their date index; every other table is stored without index
+INDEXED_TABLES = {"backtest_returns", "pie_returns"}
+
+
+@dataclass
+class Analysis:
+    model: ModelResult
+    tables: dict[str, pd.DataFrame]  # the 16 tables of notebooks 04 and 05
+    extras: dict[str, pd.DataFrame]  # the values those notebooks only displayed (D26)
+    powerbi: dict[str, pd.DataFrame]  # the 18 tables of notebook 06
+
+
+def analyse(cfg: Config, md: MarketData) -> Analysis:
+    """Stages 3 to 5 on the market data: model, risk and the Power BI export (in memory).
+
+    The caller decides whether market data with errors may be used; the golden
+    tests run this on the frozen baseline, whose price corrections leave one flag open.
+    """
+    model = run_model(cfg, md.returns_total, md.estr, md.hicp)
+    risk_tables, risk_extras = run_risk(cfg, model, md.returns_total, md.fx, md.real_yield)
+    tables = {**model.tables(), **risk_tables}
+    return Analysis(model, tables, {**model.extra_tables(), **risk_extras}, build_powerbi(cfg, model.tables(), risk_tables))
+
+
+def _stage_analysis(analysis: Analysis, model_dir: Path, powerbi_dir: Path, run_info: dict) -> list[Staged]:
+    """Power BI first: the folder most likely to be held (by Power BI Desktop) is swapped before any other."""
+    model_frames = {f"{name}.parquet": (frame, name in INDEXED_TABLES) for name, frame in {**analysis.tables, **analysis.extras}.items()}
+    info = {**run_info, "hicp_last": str(analysis.model.hicp_last)}
+    return [_stage(powerbi_dir, {f"{name}.parquet": (frame, False) for name, frame in analysis.powerbi.items()}, info),
+            _stage(model_dir, model_frames, info)]
+
+
+def write_analysis(analysis: Analysis, model_dir: Path, powerbi_dir: Path, run_info: dict) -> dict[str, str]:
+    """data/processed/model/ (16 tables and the extras) and output/powerbi/ (18 tables), each replaced as a whole."""
+    return _swap(_stage_analysis(analysis, model_dir, powerbi_dir, run_info))
+
+
+def write_run(md: MarketData, analysis: Analysis, market_dir: Path, model_dir: Path, powerbi_dir: Path, run_info: dict) -> dict[str, str]:
+    """`portfolio run`: all three folders are written in full first, then swapped (Power BI, model, market).
+
+    If a folder cannot be replaced, it and the folders after it stay as they were;
+    the WriteError lists what was replaced before it."""
+    staged = _stage_analysis(analysis, model_dir, powerbi_dir,
+                             {**run_info, "raw_folder": _rel(md.raw_folder), "as_of": md.as_of.isoformat()})
+    return _swap([*staged, _stage_market(md, market_dir, run_info)])
 
 
 def _package_version(name: str) -> str | None:

@@ -2,7 +2,7 @@
 
 Version 1 · agreed on 29 November 2026. Updated in build step 1 with Cas's
 decisions on the form of the configuration (proxies, DCA bands, what stays in
-the workbook).
+the workbook). Each later build step adds its decisions to section 2.
 
 This document describes what the tool does, the form of its input, its
 structure, the build order and the decisions behind them. Claude Code follows
@@ -61,6 +61,9 @@ a graphical interface.
 | D24 | Step 4 in two parts, each reviewed and committed: 4a model and risk stages; 4b Power BI export, `portfolio run`, new notebooks and the explained differences. | Smaller pieces give a sharper review. |
 | D25 | Notebook 03 (rewritten on DuckDB) and the removal of SQLite move to step 5. | Step 5 already removes SQLite; notebook 03 needs it until then. |
 | D26 | The values notebooks 04 and 05 only displayed (section 7) become extra outputs in step 4b, read by the new notebooks and not exported to Power BI. | Notebooks that only read outputs would otherwise lose them. |
+| D27 | The notebooks of version 1.0 move unchanged to `notebooks/v1/` in step 4b; the new notebooks 01 to 04 only read outputs. `notebooks/v1/` is removed in step 5. | Running the old notebook 06 would overwrite the Power BI tables of `portfolio run` with older results. |
+| D28 | The differences between the baseline and the first run on current data are recorded in `docs/baseline_differences.md`, in percent and percentage points (step 4b). | Shows why the figures of version 2 differ from version 1; integrity rule. |
+| D29 | The check of the factor model on the stress windows also shows the actual result over the same Friday-to-Friday weeks as the prediction, next to the result over the exact days of the window (step 4b). | The prediction and the daily result cover slightly different periods (Covid: about 3 of the 4.7 pp gap); found in the review of step 4b. |
 
 ## 3. Input
 
@@ -234,13 +237,20 @@ tests/                     unit, golden and end-to-end tests
    started, so an early download does not block a later one on the same day
    (decided by Cas in build step 2); quality checks; EUR returns (total and
    price); coverage. Results in `data/processed/market/`, written only when
-   no check fails. Until step 4
-   the notebooks keep their own outputs in `data/processed/` and are not
-   affected.
+   no check fails.
 3. Model → backtest returns, pie returns, performance tables, real returns.
 4. Risk → correlation, real-rate sensitivity, VaR/ES and backtest, risk
    contribution, stress tests, currency risk, scenarios, Taiwan shock.
-5. Export → `output/powerbi/*.parquet` (same schema as now) and the price list.
+   Stages 3 and 4 write to `data/processed/model/`: the 16 tables of notebooks
+   04 and 05 in the form they stored them, and the values they only displayed
+   (D26).
+5. Export → `output/powerbi/*.parquet` (same schema as version 1.0) and, in
+   step 5, the price list.
+
+`portfolio run` computes stages 3 to 5 in memory and writes market/, model/
+and output/powerbi/ only when no stage fails; each folder is replaced as a
+whole and carries a run.json naming the run. The tables of version 1.0 in
+`data/processed/` itself are no longer written and are removed in step 5.
 
 **Rules for the pipeline:**
 
@@ -361,8 +371,16 @@ results. Known changes, all keeping results identical:
   2022 check of predicted against actual factor moves, the Taiwan totals per
   block and for the portfolio (including the USD move), and the real returns
   per sub-period. In step 4b they become extra outputs for the new notebooks,
-  not exported to Power BI (D26).
-- Notebook 03 moves to `notebooks/learning/` and is rewritten on DuckDB; its
+  not exported to Power BI (D26). The check of predicted against actual factor
+  moves is made for every stress window; notebook 05 showed it for the rate
+  shock of 2022 only, and that row is unchanged. A column with the result over
+  the same weeks as the prediction is added (D29).
+- Notebook 06 read the price symbols from `data/reference/yahoo_symbols.csv`;
+  the export reads them from `instruments.csv` (equal, as the golden test shows).
+- The next-day EWMA volatility uses `1 - ewma_lambda` from `analysis.yaml`
+  where notebook 05 wrote the literal 0.06 (a difference of about 1e-17).
+- In step 5, notebook 03 (kept until then in `notebooks/v1/`, D27) is
+  rewritten on DuckDB in `notebooks/learning/`; its
   data-quality queries become checks in `sql/` that the pipeline runs.
 - SQLite is removed after the golden tests pass.
 
@@ -416,8 +434,10 @@ when reported numbers are affected → Cas approves → commit by file name.
    04) and the risk stage (`model/risk_stage.py`, notebook 05), with the HICP
    from Eurostat (D23); *golden test:* the 16 tables of notebooks 04 and 05
    equal to the baseline, exactly. **4b** the Power BI export (notebook 06),
-   `portfolio run`, the new notebooks, and the explained differences with the
-   current data.
+   `portfolio run`, the new notebooks (D27), and the explained differences with
+   the current data (D28); *golden test:* the 18 Power BI tables equal to the
+   baseline, exactly, from its own tables and end to end from its raw
+   downloads.
 5. **Clean-up.** Price list, README rewrite (including D2), removal of SQLite
    and old notebooks, update of `CLAUDE.md`.
 

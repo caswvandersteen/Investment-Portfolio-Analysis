@@ -19,14 +19,19 @@ from .risk import Z, ewma_volatility, historical_var_es, kupiec, normal_var_es, 
 TABLES = ["risk_correlation", "risk_rolling", "risk_real_rate", "risk_var", "risk_contribution", "risk_stress",
           "risk_var_backtest", "risk_factor_betas", "risk_scenarios", "risk_taiwan"]
 
+# Values notebook 05 only displayed, stored for the notebooks that read outputs (D26); not exported to Power BI
+EXTRA_TABLES = ["block_correlation", "risk_contribution_blocks", "var_next_day", "currency_exposure", "usd_regression",
+                "factor_moves", "factor_check", "taiwan_totals", "risk_summary"]
+
 
 def run_risk(cfg: Config, model: ModelResult, returns_total: pd.DataFrame, fx: pd.DataFrame,
-             real_yield: pd.Series) -> tuple[dict[str, pd.DataFrame], dict]:
-    """The ten risk tables of notebook 05, and the effective USD exposure with the assumed USD move (shown in notebook 05, not stored)."""
+             real_yield: pd.Series) -> tuple[dict[str, pd.DataFrame], dict[str, pd.DataFrame]]:
+    """The ten risk tables of notebook 05, and the values it only displayed (EXTRA_TABLES, D26)."""
     a = cfg.analysis
     var_cfg = a["var"]
     blocks = cfg.portfolio.latest.blocks
     assert set(blocks) == {"A", "B"}, f"the risk stage compares block A with block B (notebook 05); portfolio.yaml has {sorted(blocks)}"
+    block_of = cfg.portfolio.latest.block_of()
     subperiods = {label: (pd.Timestamp(s), pd.Timestamp(e)) for label, (s, e) in a["subperiods"].items()}
     holdings = model.holdings
     pie_daily = model.pie_returns.dropna()
@@ -121,6 +126,16 @@ def run_risk(cfg: Config, model: ModelResult, returns_total: pd.DataFrame, fx: p
         backtest_rows[name] = {"days": n, "exceedances": hits, "rate": hits / n, "expected": n * (1 - level), "kupiec_LR": kupiec(hits, n, 1 - level)}
     var_backtest = pd.DataFrame(backtest_rows).T
 
+    # VaR for the next trading day (shown in notebook 05)
+    lam = var_cfg["ewma_lambda"]
+    next_sigma = np.sqrt(lam * sigma_ewma.iloc[-1] ** 2 + (1 - lam) * r.iloc[-1] ** 2)
+    var_next_day = pd.DataFrame({
+        "model": ["Historical (full period)", f"Historical (last {window_days}d)", "EWMA (normal)", "Filtered historical"],
+        "confidence": level,
+        "VaR 1d": [historical_var_es(r, level)[0], -r.iloc[-window_days:].quantile(1 - level), -z99 * next_sigma,
+                   -standardised.iloc[-window_days:].quantile(1 - level) * next_sigma],
+    })
+
     # 4. Risk contribution per pie
     rc_rows = {}
     first, last = pd.Timestamp(a["backtest"]["start"]), pd.Timestamp("2100-01-01")
@@ -132,7 +147,7 @@ def run_risk(cfg: Config, model: ModelResult, returns_total: pd.DataFrame, fx: p
     # 5. Historical stress tests
     started = returns_total[holdings["ticker"]].notna().cummax()
     weight_by_ticker = holdings.set_index("ticker")["weight_in_portfolio"]
-    stress_rows = {}
+    stress_rows, stress_label = {}, {}
     for name, (start, end) in a["stress_windows"].items():
         start, end = pd.Timestamp(start), pd.Timestamp(end)
         window = slice(start + pd.Timedelta(days=1), end)
@@ -141,12 +156,22 @@ def run_risk(cfg: Config, model: ModelResult, returns_total: pd.DataFrame, fx: p
         row.update({f"Block {b}": cumulative(block_daily[b]) for b in blocks})
         row.update({pie: cumulative(pie_daily[pie]) for pie in pie_daily.columns})
         row["coverage at start"] = (started.loc[:start].iloc[-1] * weight_by_ticker).sum()
-        stress_rows[f"{name} ({start.date()} to {end.date()})"] = row
+        stress_label[name] = f"{name} ({start.date()} to {end.date()})"
+        stress_rows[stress_label[name]] = row
     stress_table = pd.DataFrame(stress_rows)
 
-    # 6. Currency risk: the effective USD exposure of the portfolio
+    # 6. Currency risk: exposure by listing and economic view (shown in notebook 05) ...
     fx_returns = fx.shift(1) / fx - 1  # return of holding the foreign currency for a EUR investor
     fx_weekly = to_weekly(fx_returns).dropna(how="all")
+    econ_labels = a["display"]["econ_labels"]
+    listing_exposure = holdings.groupby("listing_currency")["weight_in_portfolio"].sum()
+    economic_exposure = (holdings[list(econ_labels)].mul(holdings["weight_in_portfolio"], axis=0).sum()).rename(index=econ_labels)
+    exposure = pd.DataFrame({"listing": listing_exposure, "economic": economic_exposure}).fillna(0)
+    modelled = [c for c in exposure.index if c in fx_weekly.columns]
+    fx_vol = {view: (fx_weekly[modelled] @ exposure.loc[modelled, view]).std() * np.sqrt(WEEKS) for view in exposure.columns}
+    unmodelled = exposure.loc[[econ_labels["econ_other_dm"], econ_labels["econ_em"]]].sum()  # no single exchange rate
+
+    # ... and the effective USD exposure of the portfolio
     iwda_weekly = to_weekly(returns_total["IWDA"])
     usd_weekly = fx_weekly["USD"]
     world_in_usd = ((1 + iwda_weekly) / (1 + usd_weekly) - 1).rename("world equity (USD)")
@@ -178,11 +203,42 @@ def run_risk(cfg: Config, model: ModelResult, returns_total: pd.DataFrame, fx: p
         scenario_rows[world] = row
     scenario_table = pd.DataFrame(scenario_rows)
 
+    # The factor model checked on each stress window: predicted from the actual factor moves against the actual result
+    # (notebook 05 showed it for the rate shock of 2022). The prediction uses the weekly grid (Friday to Friday) and
+    # "actual" the exact days of the window, as in notebook 05; "actual (same weeks)" is the result over the weeks of
+    # the prediction, so the model is compared over the same period (Cas, H1 in build step 4b)
+    move_rows, check_rows = [], []
+    for name, (start, end) in a["stress_windows"].items():
+        window = slice(pd.Timestamp(start) + pd.Timedelta(days=1), pd.Timestamp(end))
+        actual_moves = {
+            "world equity (USD)": (1 + world_in_usd.loc[window]).prod() - 1,
+            "real yield (pp)": d_real.loc[window].sum(),
+            "USD": (1 + usd_weekly.loc[window]).prod() - 1,
+            "commodities (USD)": (1 + cmod_usd.loc[window]).prod() - 1,
+        }
+        predicted, predicted_total = scenario_impact(actual_moves, betas, pie_weights)
+        actual = stress_table[stress_label[name]]
+        weekly_actual = (1 + pie_weekly.loc[window]).prod() - 1
+        move_rows += [{"window": name, "factor": f, "move": m} for f, m in actual_moves.items()]
+        check_rows += [{"window": name, "series": pie, "predicted": predicted[pie], "actual": actual[pie],
+                        "actual (same weeks)": weekly_actual[pie]} for pie in pie_weights.index]
+        check_rows.append({"window": name, "series": "Portfolio", "predicted": predicted_total, "actual": actual["Portfolio"],
+                           "actual (same weeks)": (1 + portfolio_weekly.loc[window]).prod() - 1})
+
     # Taiwan shock per holding (values from instruments.csv)
     inst = cfg.instruments.set_index("instrument_id")
     taiwan = holdings[["ticker", "pie", "weight_in_portfolio"]].copy()
     taiwan["Blockade"] = taiwan["ticker"].map(inst["taiwan_blockade"])
     taiwan["Invasion"] = taiwan["ticker"].map(inst["taiwan_invasion"])
+    usd_exposure, usd_move = usd_model.loc["USD", "coef"], a["taiwan"]["usd_move"]
+    taiwan_totals = {}
+    for variant in ["Blockade", "Invasion"]:
+        contribution = taiwan[variant] * taiwan["weight_in_portfolio"]
+        by_pie = contribution.groupby(taiwan["pie"]).sum()
+        row = {f"Block {b}": by_pie[pies].sum() for b, pies in blocks.items()}
+        row["Portfolio (local currency)"] = contribution.sum()
+        row[f"Portfolio incl. USD +{usd_move:.0%}"] = contribution.sum() + usd_exposure * usd_move
+        taiwan_totals[variant] = row
 
     corr_long = pie_corr.stack().rename("correlation").reset_index()
     corr_long.columns = ["pie_1", "pie_2", "correlation"]
@@ -191,6 +247,31 @@ def run_risk(cfg: Config, model: ModelResult, returns_total: pd.DataFrame, fx: p
                               **{f"vol {c} ({vol_months}m)": rolling_vol[c] for c in rolling_vol}}, axis=1, sort=True)
     rolling_long = rolling_long.stack().dropna().rename("value").reset_index()
     rolling_long.columns = ["date", "series", "value"]
+
+    block_corr = {"full period": block_weekly["A"].corr(block_weekly["B"])}
+    for label, (start, end) in subperiods.items():
+        window = block_weekly.loc[start:end]
+        block_corr[label] = window["A"].corr(window["B"])
+    summary = {
+        "EWMA volatility for the next trading day (annualised)": next_sigma * np.sqrt(TRADING_DAYS),
+        "Effective USD exposure (regression coefficient)": usd_exposure,
+        "USD regression R2": usd_model.attrs["r2"],
+        "USD regression weeks": usd_model.attrs["n"],
+        **{f"FX volatility of the modelled basket ({view}, annualised)": v for view, v in fx_vol.items()},
+        **{f"Share without a modelled exchange rate ({view})": v for view, v in unmodelled.items()},
+    }
+    extras = {
+        "block_correlation": pd.DataFrame({"period": list(block_corr), "correlation": list(block_corr.values())}),
+        "risk_contribution_blocks": risk_contrib.groupby(block_of).sum().reset_index(names="block"),
+        "var_next_day": var_next_day,
+        "currency_exposure": exposure.reset_index(names="currency"),
+        "usd_regression": usd_model.reset_index(names="term"),
+        "factor_moves": pd.DataFrame(move_rows),
+        "factor_check": pd.DataFrame(check_rows),
+        "taiwan_totals": pd.DataFrame(taiwan_totals).reset_index(names="series"),
+        "risk_summary": pd.DataFrame({"measure": list(summary), "value": [float(v) for v in summary.values()]}),
+    }
+    assert list(extras) == EXTRA_TABLES
 
     return {
         "risk_correlation": corr_long,
@@ -203,4 +284,4 @@ def run_risk(cfg: Config, model: ModelResult, returns_total: pd.DataFrame, fx: p
         "risk_factor_betas": betas.reset_index(names="pie"),
         "risk_scenarios": scenario_table.reset_index(names="series"),
         "risk_taiwan": taiwan,
-    }, {"usd_exposure": float(usd_model.loc["USD", "coef"]), "usd_move": a["taiwan"]["usd_move"]}
+    }, extras
