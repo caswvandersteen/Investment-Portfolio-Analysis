@@ -180,7 +180,9 @@ def cmd_live(args: argparse.Namespace) -> int:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
         outputs[pipeline._rel(target)] = raw.sha256(target)
-    extra = {"measurement_date": date.isoformat(), "market_raw_folder": market.raw_folder, "draft": args.draft}
+    # the state of the working tree when the run started, before its own report was written
+    extra = {"measurement_date": date.isoformat(), "market_raw_folder": market.raw_folder, "draft": args.draft,
+             "git_clean": status == "", "git_status": status.splitlines()}
     manifest = pipeline.write_manifest(run_dir, command, cfg, inputs, None, outputs, started, findings, extra)
 
     _print_findings(findings)

@@ -347,13 +347,23 @@ def test_command(setup, tmp_path, monkeypatch, capsys):
     assert (tmp_path / "out" / "2026-11-30" / "draft" / "report_draft.md").exists() and not (tmp_path / "docs").exists()
     assert (tmp_path / "out" / "2026-11-30" / "draft" / "daily.parquet").exists()
 
-    monkeypatch.setattr(pipeline, "_git", lambda *a: "" if a[0] == "status" else "abc")
+    calls = []
+
+    def git(*a):  # clean when the run starts; afterwards its own new report shows up as untracked
+        if a[0] != "status":
+            return "abc"
+        calls.append(a)
+        return "" if len(calls) == 1 else "?? docs/live/"
+
+    monkeypatch.setattr(pipeline, "_git", git)
     assert cli.main(args) == 0
     text = (tmp_path / "docs" / "2026-11.md").read_text(encoding="utf-8")
     assert text.startswith("# Live record: November 2026")
     manifests = [json.loads(p.read_text(encoding="utf-8")) for p in (tmp_path / "runs").glob("*/manifest.json")]
     # the refused run stops before it starts a run folder; the draft and the final run each have a manifest
     assert sorted((m["result"], m["draft"]) for m in manifests) == [("ok", False), ("ok", True)]
+    final = next(m for m in manifests if not m["draft"])
+    assert final["git_clean"] is True and final["git_status"] == []  # the state at the start, before the report was written
 
 
 def test_command_refuses_market_data_of_another_configuration(setup, tmp_path, monkeypatch, capsys):
