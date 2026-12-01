@@ -76,7 +76,8 @@ def _rel(path: Path) -> str:
 # ---------------------------------------------------------------------------- series table
 
 def build_series(instruments: pd.DataFrame) -> pd.DataFrame:
-    """One row per series to download: the actual series of every instrument, then its proxy (notebook 02)."""
+    """One row per series to download: the actual series of every instrument, its proxy (notebook 02), and the
+    listing actually held where it differs (series "live", used only by the live valuation, build step 3)."""
     actual = pd.DataFrame({
         "ticker": instruments["instrument_id"].values,
         "yahoo_symbol": instruments["price_symbol"].values,
@@ -88,7 +89,13 @@ def build_series(instruments: pd.DataFrame) -> pd.DataFrame:
         "yahoo_symbol": with_proxy["proxy_symbol"].values,
         "currency": with_proxy["proxy_currency"].values,
     }).assign(series="proxy")
-    return pd.concat([actual, proxy], ignore_index=True).astype("str")
+    with_live = instruments.dropna(subset=["live_symbol"])
+    live = pd.DataFrame({
+        "ticker": with_live["instrument_id"].values,
+        "yahoo_symbol": with_live["live_symbol"].values,
+        "currency": with_live["live_currency"].values,
+    }).assign(series="live")
+    return pd.concat([actual, proxy, live], ignore_index=True).astype("str")
 
 
 # ---------------------------------------------------------------------------- download checks
@@ -423,8 +430,9 @@ def _review_flags(adj_close_eur: pd.DataFrame, close_eur: pd.DataFrame, referenc
             out.error(loc, f"reviewed as real at {keys[(symbol, date)]:+.2%}, but the data now shows {first['return']:+.2%}; "
                            "review it again and update the return in price_flags_reviewed.csv")
     flagged = set(zip(flags["yahoo_symbol"], flags["date"]))
+    processed = set(adj_close_eur.columns)
     for (symbol, date) in keys:
-        if (symbol, date) not in flagged:
+        if symbol in processed and (symbol, date) not in flagged:  # a symbol that is not processed is checked by `portfolio check`
             out.warn(f"price_flags_reviewed.csv {symbol} {pd.Timestamp(date).date()}", "matches no flagged move any more")
     if not flags.empty:
         n = flags.drop_duplicates(["yahoo_symbol", "date"])
@@ -503,7 +511,7 @@ def new_run_dir(runs_dir: Path, started: dt.datetime) -> Path:
 
 
 def write_manifest(run_dir: Path, command: str, cfg: Config | None, inputs: list[Path], md: MarketData | None,
-                   outputs: dict[str, str], started: dt.datetime, findings: list[Finding]) -> Path:
+                   outputs: dict[str, str], started: dt.datetime, findings: list[Finding], extra: dict | None = None) -> Path:
     """<run dir>/manifest.json: what was run, on which code, config and data, with what result."""
     status = _git("status", "--porcelain")
     manifest = {
@@ -527,6 +535,7 @@ def write_manifest(run_dir: Path, command: str, cfg: Config | None, inputs: list
         manifest["raw_sha256"] = md.raw_hashes
         manifest["as_of"] = md.as_of.isoformat()
         manifest["last_dates"] = md.last_dates
+    manifest.update(extra or {})
     path = Path(run_dir) / "manifest.json"
     path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
     return path

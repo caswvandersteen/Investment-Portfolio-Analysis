@@ -8,7 +8,7 @@ This document describes what the tool does, the form of its input, its
 structure, the build order and the decisions behind them. Claude Code follows
 it. If something in it seems wrong, say so instead of deviating silently.
 The live measurement itself is governed by `docs/measurement_rules.md`
-(v1.1); where this document and the rules differ, the rules win.
+(v1.2); where this document and the rules differ, the rules win.
 
 ## 1. What the tool does
 
@@ -51,6 +51,12 @@ a graphical interface.
 | D14 | The rebuild must reproduce the current results exactly when run on the same frozen data (golden tests). Every difference is explained to Cas and approved, never tuned away. | Integrity: a refactor must not change reported numbers unnoticed. |
 | D15 | The quantity snapshot is `quantities_20261127.xlsx`, taken on 27 November 2026 after the US close (renamed from `..._20261128`; no trades in between). | The file name must match the date it was taken. |
 | D16 | Cash outside the pies is normally zero, but the tool always reads it and never assumes it. | No silent defaults. |
+| D17 | Live valuation uses the listing actually held (`live_symbol` in the instruments) where the price series of the backtest is another listing; where Yahoo does not have the listing held (ASSA B on Gettex), the price series is used at the ECB rate and the report states it as a limitation (step 3). | Rules section 2: closing price in the listing currency; the reconciliation with the app becomes more precise. |
+| D18 | A transaction belongs to the Amsterdam calendar day on which it happened (the export is in UTC) (step 3). | Matches the recording of the app values and the snapshot window. |
+| D19 | The MWR is the daily internal rate of return, compounded over the period; never annualised before 12 months (step 3). | Rules section 5. |
+| D20 | Dividends received from 1 November 2026 count as income, also from positions sold before inception (step 3). | Rules sections 2 and 3 as written; the effect is stated in the report. |
+| D21 | Overlapping exports: rows with an ID are kept once per ID (different contents with one ID is an error); rows without an ID once per identical key columns (identical rows inside one export are an error) (step 3). | Trading 212 gives dividends no ID. |
+| D22 | The return of a pie (its positions, without the cash inside it) is defined in rules v1.2 and reported from 31 December 2026 (step 3). | Rules v1.1 required the comparison per pie without defining it; section 8. |
 
 ## 3. Input
 
@@ -75,6 +81,10 @@ Columns (names may be refined during step 1, content may not be dropped):
   `distribution`.
 - **Pricing:** `price_source` (now `yahoo`), `price_symbol`, `price_currency`
   (including `GBp`), `series_type`, `proxy_symbol`, `proxy_currency`, `note`.
+  Added in step 3: `live_symbol` and `live_currency`, the listing actually held
+  for a holding with `series_type` `alt_listing` (D17). Its currency must be the
+  listing currency; `portfolio check --online` checks it on Yahoo, and
+  `portfolio data` downloads it as its own series.
 - **Economic currency split:** `econ_usd`, `econ_eur`, `econ_gbp`, `econ_chf`,
   `econ_cad`, `econ_other_dm`, `econ_em` (sum to 1 per row).
 - **Scenarios:** `taiwan_blockade`, `taiwan_invasion`, `taiwan_source`
@@ -155,26 +165,40 @@ The ECB currency list is derived from the instruments.
 - `price_flags_reviewed.csv` (added in step 2): moves flagged by the jump or
   spike check that were checked and are real, with the flagged return and the
   reason. A flagged move that is neither corrected nor reviewed stops the run.
-- `live_corrections.csv`: corrections of live data (rules section 8). The
-  description never contains quantities or amounts.
-- `reconciliation_notes.csv`: measurement date, item, difference in percent,
-  cause.
+- `live_corrections.csv`: corrections of live data (rules section 8), with the
+  columns `date`, `measurement_date`, `what`, `why`. The description never
+  contains quantities or amounts; `portfolio check` refuses text that looks
+  like an amount. The report lists the corrections of its measurement date.
+- `reconciliation_notes.csv`: `measurement_date`, `item` (`Total`, `Cash` or a
+  pie), `difference` (the difference it explains, as a fraction, for example
+  `0.0062`), `cause`. A note whose difference is more than 0.1 percentage point
+  away from the current difference stops the report: it explains another
+  number.
 
 ### 3.5 `data/raw/live/` (private, never tracked)
 
 - `t212/`: raw Trading 212 CSV exports, never opened and saved in Excel.
-  Overlapping exports are allowed and deduplicated on the transaction `ID`.
+  Overlapping exports are allowed and deduplicated (D21). Together, the
+  periods in their file names (`from_YYYY-MM-DD_to_YYYY-MM-DD_...`, as
+  Trading 212 names them) must cover 1 November 2026 up to the measurement
+  date without a gap. A negative `Total` stops the run: the sign comes from the
+  action, and another convention is never guessed.
 - `quantities_20261127.xlsx`: columns `pie`, `ticker`, `name`, `quantity`.
   Each ticker is matched to `instrument_id`; every row must match, and each
-  pie must equal the pie of that instrument in portfolio version 1. Snapshot
-  time: 27 November 2026, 21:12 Amsterdam time (file saved; US markets closed
+  pie must equal the pie of that instrument in portfolio version 1, and every
+  holding of version 1 must be in it. Snapshot time: 27 November 2026, 22:12
+  Amsterdam time (file saved; corrected from 21:12 in step 3; US markets closed
   early at 19:00 Amsterdam time that day). The tool asserts that the export has
   no buys or sells between 27 November 2026 19:00 and 30 November 2026 00:00
   Amsterdam time.
 - `pie_values.xlsx`: columns `date`, `item`, `value_eur`, `cash_eur`,
   `recorded_at`. Items: the six pies, `Cash outside pies`, `Total`. The value
-  of a pie includes the cash inside it. The tool checks that the six pie values
-  plus the cash outside the pies equal the total, within one cent per row.
+  of a pie includes the cash inside it; `cash_eur` of a pie is required. For
+  `Cash outside pies`, `value_eur` is the cash and `cash_eur` is empty or equal
+  to it; for `Total`, `cash_eur` is empty or the sum of all cash. The tool
+  checks that the six pie values plus the cash outside the pies equal the
+  total, within one cent per row, and warns when `recorded_at` is outside
+  22:30 to 23:00.
 
 ## 4. Structure
 
@@ -250,7 +274,9 @@ tests/                     unit, golden and end-to-end tests
   download.
 - `portfolio live --date YYYY-MM-DD`: live measurement up to a measurement
   date. Private results go to `output/live/<date>/`; the public report goes
-  to `docs/live/<YYYY-MM>.md`.
+  to `docs/live/<YYYY-MM>.md`. It refuses to run on uncommitted changes;
+  `--draft` runs anyway and writes the report only to
+  `output/live/<date>/report_draft.md`.
 - `portfolio pricelist --date YYYY-MM-DD`: EUR closing prices for the workbook.
 
 Every command says what it did and where the results are.
@@ -265,7 +291,7 @@ Every command says what it did and where the results are.
 
 ## 6. Live measurement
 
-Implements `docs/measurement_rules.md` v1.1:
+Implements `docs/measurement_rules.md` v1.2 (v1.1 for 30 November 2026):
 
 - Opening positions with `broker.opening_positions`, the snapshot mapped from
   ticker to ISIN through the instruments.
@@ -291,6 +317,25 @@ Implements `docs/measurement_rules.md` v1.1:
 - Tests on a synthetic export with hand-calculated TWR and MWR: a deposit day,
   a dividend, a fee, a GBX trade, a sell, the opening cash and a reconciliation
   breach.
+
+Built in step 3 (`src/portfolio_analysis/live/`), with these additions:
+
+- The market data must match the current instruments (the same series as
+  `portfolio data` would download) and must have been downloaded after 22:30
+  Amsterdam time on the measurement date or later, because Yahoo shows the
+  running price as the close during trading.
+- The exports must run up to the measurement date (read from the file name
+  `from_..._to_YYYY-MM-DD_...`).
+- Valuation on inception (a Saturday) and every weekday up to the measurement
+  date; prices and ECB rates are the last ones on or before each date, and a
+  value older than `max_stale_days` business days stops the run. A flow on a
+  weekend counts on the next date of the calendar.
+- The reconciliation and the weights use the positions and cash before the
+  moment the app values were recorded, at the closing prices of the
+  measurement date.
+- Benchmarks and model portfolio come from the EUR total returns of the market
+  stage (the backtest series of each holding), per month from the previous
+  month-end close.
 
 ## 7. Moving the model analysis into the package
 
@@ -372,5 +417,9 @@ Decided by Cas when they come up:
 - A new HICP source before step 4: the ECB discontinued the ICP dataset on
   4 February 2026, so the current series and the real returns end in December
   2025 (found in step 2; until then the stale-data check warns).
+- Before the report of 31 December 2026: the return of a pie (rules v1.2) is
+  reported for the month only; rules section 5 asks for month, year to date
+  and since inception. From 31 December all three equal December, so the
+  choice matters from January 2027 (found in the review of step 3).
 - Price source and valuation time for gold, silver and bitcoin.
 - Whether Power BI gets live pages.

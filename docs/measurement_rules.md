@@ -1,7 +1,10 @@
 # Live measurement rules
 
-Version 1.1 · fixed on 29 November 2026, before the first measurement date
-(30 November 2026). Version 1.0 was fixed on 27 November 2026.
+Version 1.2 · 30 November 2026; it adds the definition of the return of a pie
+(section 4) and applies from the measurement date of 31 December 2026
+(section 8). Version 1.1 was fixed on 29 November 2026, before the first
+measurement date (30 November 2026), and applies to that date. Version 1.0 was
+fixed on 27 November 2026.
 
 These rules are fixed **before** any live result is known, so that the method
 cannot be chosen afterwards to make the results look better. The commit date of
@@ -91,6 +94,14 @@ rules in section 8.
    defined in notebook `04` in version 1.0 and rebalanced monthly: Kwaliteit
    100% IWQU; Thematisch 100% IWDA; AI Boom 100% AIQU; Energie 70% WNRG and
    30% NUCL; Mijnbouw 65% GDX and 35% COPX; Multipolaire Wereldorde 100% EIMI.
+   *From the measurement date of 31 December 2026 (version 1.2):* each pie is
+   compared with its look-through benchmark on the return of its positions,
+   without the cash inside the pie (that cash is only known on measurement
+   dates). Daily, `r = (P_t + D_t + T_t) / P_(t-1) − 1`, where `P` is the
+   reconstructed value of the pie's positions, `D` the dividends received on
+   them and `T` the net cash of their buys (negative) and sells (positive), all
+   at the end of the day; chain-linked like the TWR. Version 1.1 did not define
+   the return of a pie, so the report of 30 November 2026 has none.
 2. **Portfolio versus model portfolio:** the target weights that apply on each
    date (section 8), rebalanced to target at every month-end close, without
    costs. The difference measures
@@ -148,3 +159,4 @@ tax and costs. This works slightly against the portfolio and is not corrected.
 |---|---|---|
 | 1.0 | 2026-11-27 | First version, before the first measurement date |
 | 1.1 | 2026-11-29 | Before the first measurement date. Added how opening cash is derived; the recording time; recording of cash inside each pie; how pie values are reconstructed; the cash comparison. References to notebooks and the workbook replaced by the definitions they contained, or by their new location (no change in method). Snapshot file renamed from `quantities_20261128.xlsx` to `quantities_20261127.xlsx` to match the date it was taken; quantities unchanged, no trades in between (checked against the broker export by the tool). Written while the November result was already partly visible in the app. |
+| 1.2 | 2026-11-30 | Defined the return of a pie for the comparison with its look-through benchmark (section 4.1): version 1.1 required the comparison but did not define the return of a pie, and the cash inside a pie is not known at inception. Written after the first measurement date (the pie values in the app were visible, the tool had not computed any live result), so under section 8 it applies from 31 December 2026; the report of 30 November 2026 has no pie returns. Decided by Cas. |

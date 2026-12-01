@@ -43,6 +43,8 @@ INSTRUMENT_COLUMNS = [
     "ter", "replication", "distribution",
     # pricing
     "price_source", "price_symbol", "price_currency", "series_type", "proxy_symbol", "proxy_currency",
+    # live valuation: the listing actually held, when the price series above is another listing (build step 3)
+    "live_symbol", "live_currency",
     # economic currency split
     *ECON_COLUMNS,
     # scenarios
@@ -72,6 +74,22 @@ class ConfigError(Exception):
 
 def looks_private(name: str) -> bool:
     return any(word in name.lower() for word in PRIVATE_WORDS)
+
+
+# Free text in public files and reports: a number next to a currency, a number of shares, a number with
+# thousands separators, or a number with two decimals that is not a percentage looks like an amount
+AMOUNT_PATTERNS = [
+    re.compile(r"[€$£]\s*\d"),
+    re.compile(r"\d[\d.,]*\s*(?:EUR|USD|GBP|GBX|CHF|CAD|SEK|euro)\b", re.IGNORECASE),
+    re.compile(r"\b(?:EUR|USD|GBP|GBX|CHF|CAD|SEK|euro)\s*\d", re.IGNORECASE),
+    re.compile(r"\b\d+(?:[.,]\d+)?\s*(?:shares|aandelen|stuks|units)\b", re.IGNORECASE),
+    re.compile(r"\b\d{1,3}(?:[.,]\d{3})+(?:[.,]\d+)?\b(?!\s*%)"),
+    re.compile(r"\b\d+[.,]\d{2}\b(?!\s*%)"),
+]
+
+
+def looks_like_amount(text: str) -> bool:
+    return any(p.search(str(text)) for p in AMOUNT_PATTERNS)
 
 
 def _unknown_name(location: str, kind: str, name: str) -> tuple[str, str]:
@@ -510,8 +528,10 @@ def build_holdings(instruments: pd.DataFrame, version: PortfolioVersion) -> pd.D
 
 
 def ecb_currencies(instruments: pd.DataFrame) -> list[str]:
-    """ECB currencies needed to convert every price and proxy series to EUR (GBp is quoted in GBP)."""
-    currencies = set(instruments["price_currency"].dropna()) | set(instruments["proxy_currency"].dropna())
+    """ECB currencies needed to convert every price, proxy and live series to EUR (GBp is quoted in GBP)."""
+    currencies = set()
+    for column in ["price_currency", "proxy_currency", "live_currency"]:
+        currencies |= set(instruments[column].dropna())
     currencies = {"GBP" if c == "GBp" else c for c in currencies} - {"EUR"}
     return sorted(currencies)
 

@@ -28,6 +28,7 @@ from .config import (
     PortfolioVersion,
     build_holdings,
     load_config,
+    looks_like_amount,
 )
 
 ROLES = {"holding", "benchmark"}  # a proxy is not a row of its own: proxy_symbol and proxy_currency on the row it stands in for
@@ -45,9 +46,9 @@ ISIN = re.compile(r"^[A-Z]{2}[A-Z0-9]{9}[0-9]$")
 POLICY_SLACK = 1e-6  # the workbook compares rule limits with this margin
 START_GRACE = dt.timedelta(days=7)  # data that starts in the first week of the backtest (holidays) is not reported as late
 
-# Fixed by docs/measurement_rules.md v1.1. Changing them is a method change: it needs a new version of
+# Fixed by docs/measurement_rules.md (unchanged since v1.1). Changing them is a method change: it needs a new version of
 # the rules (section 8) and a change here, never only a change in config/.
-MEASUREMENT_RULES_VERSION = "1.1"
+MEASUREMENT_RULES_VERSION = "1.2"
 RULES_MAIN_BENCHMARK = {"IWDA": 0.50, "CMOD": 0.35, "EIMI": 0.15}  # section 4.1
 RULES_PIE_BENCHMARKS = {  # section 4.1
     "Kwaliteit": {"IWQU": 1.0},
@@ -165,13 +166,14 @@ def _check_instruments(inst: pd.DataFrame, tol: float, out: Collector) -> None:
             out.error(loc, problem)
         if pd.isna(row["price_symbol"]):
             out.error(loc, "price_symbol is empty")
-        for col in ["price_currency", "proxy_currency", "listing_currency"]:
+        for col in ["price_currency", "proxy_currency", "listing_currency", "live_currency"]:
             if pd.notna(row[col]) and not CURRENCY.match(row[col]):
                 out.error(loc, f"{col} {row[col]!r} is not a currency code (three capitals, or GBp for pence)")
         if pd.isna(row["price_currency"]):
             out.error(loc, "price_currency is empty")
         if pd.isna(row["proxy_symbol"]) != pd.isna(row["proxy_currency"]):
             out.error(loc, "proxy_symbol and proxy_currency must both be filled or both be empty")
+        _check_live_symbol(row, loc, out)
         for col in PREPARED_COLUMNS:
             if pd.notna(row[col]):
                 out.error(loc, f"{col} is prepared for other asset classes and must be empty for now")
@@ -179,6 +181,38 @@ def _check_instruments(inst: pd.DataFrame, tol: float, out: Collector) -> None:
             out.error(loc, f"ter {row['ter']} is outside 0 to 0.05")
         if row["instrument_role"] == "holding":
             _check_holding_row(row, loc, tol, out)
+
+
+def same_currency(a: str, b: str) -> bool:
+    """Equal currencies, with pence (GBp) counted as pounds (GBP): a listing in GBP is quoted in pence."""
+    return {"GBp": "GBP"}.get(a, a) == {"GBp": "GBP"}.get(b, b)
+
+
+def _check_live_symbol(row, loc: str, out: Collector) -> None:
+    """live_symbol: the listing actually held, used by the live valuation (rules section 2: price in the listing currency)."""
+    has_symbol, has_currency = pd.notna(row["live_symbol"]), pd.notna(row["live_currency"])
+    if has_symbol != has_currency:
+        out.error(loc, "live_symbol and live_currency must both be filled or both be empty")
+        return
+    if not has_symbol:
+        if row["instrument_role"] == "holding" and row["series_type"] == "alt_listing":
+            out.info(loc, f"no live_symbol: the live valuation uses {row['price_symbol']} ({row['price_currency']}), "
+                          f"not the listing held ({row['exchange']}, {row['listing_currency']}); reported as a limitation")
+        return
+    if row["instrument_role"] != "holding":
+        out.error(loc, "live_symbol is only used for holdings")
+    elif row["series_type"] != "alt_listing":
+        out.error(loc, "live_symbol is only for series_type alt_listing; for a listing, price_symbol is the listing held")
+    if row["live_symbol"] == row["price_symbol"]:
+        out.error(loc, "live_symbol equals price_symbol; leave live_symbol empty")
+    if pd.notna(row["listing_currency"]) and not same_currency(row["live_currency"], row["listing_currency"]):
+        out.error(loc, f"live_currency {row['live_currency']} differs from listing_currency {row['listing_currency']}; "
+                       "the live symbol must be the listing held")
+
+
+def known_symbols(inst: pd.DataFrame) -> set[str]:
+    """Every Yahoo symbol in the instruments: price, proxy and live symbols."""
+    return set(inst["price_symbol"].dropna()) | set(inst["proxy_symbol"].dropna()) | set(inst["live_symbol"].dropna())
 
 
 def _check_holding_row(row, loc: str, tol: float, out: Collector) -> None:
@@ -378,11 +412,11 @@ def _check_overrides(path: Path, inst: pd.DataFrame, out: Collector) -> None:
     if list(overrides.columns) != expected:
         out.error(loc, f"columns must be {expected}")
         return
-    known = set(inst["price_symbol"].dropna()) | set(inst["proxy_symbol"].dropna())
+    known = known_symbols(inst)
     for i, row in enumerate(overrides.itertuples(index=False), start=2):
         rloc = f"{loc} line {i}"
         if row.yahoo_symbol not in known:
-            out.error(rloc, f"{row.yahoo_symbol} is not a price or proxy symbol in instruments.csv")
+            out.error(rloc, f"{row.yahoo_symbol} is not a price, proxy or live symbol in instruments.csv")
         if row.action != "drop":
             out.error(rloc, f"action {row.action!r} is not supported (only 'drop')")
         if pd.isna(row.reason) or not str(row.reason).strip():
@@ -401,10 +435,11 @@ REVIEW_VERDICTS = {"real"}
 
 
 def _check_symbol_currencies(inst: pd.DataFrame, out: Collector) -> None:
-    """A Yahoo symbol used more than once (as a price and as a proxy) must have one currency everywhere."""
+    """A Yahoo symbol used more than once (as a price, proxy or live symbol) must have one currency everywhere."""
     uses = pd.concat([
         inst[["price_symbol", "price_currency"]].set_axis(["symbol", "currency"], axis=1),
         inst[["proxy_symbol", "proxy_currency"]].dropna(subset=["proxy_symbol"]).set_axis(["symbol", "currency"], axis=1),
+        inst[["live_symbol", "live_currency"]].dropna(subset=["live_symbol"]).set_axis(["symbol", "currency"], axis=1),
     ])
     for symbol, currencies in uses.groupby("symbol")["currency"]:
         if currencies.nunique(dropna=False) > 1:
@@ -426,7 +461,7 @@ def _check_reviewed_flags(path: Path, overrides_path: Path, inst: pd.DataFrame, 
     if list(reviewed.columns) != expected:
         out.error(loc, f"columns must be {expected}")
         return
-    known = set(inst["price_symbol"].dropna()) | set(inst["proxy_symbol"].dropna())
+    known = known_symbols(inst)
     dropped = set()
     if overrides_path.exists():
         try:
@@ -442,7 +477,7 @@ def _check_reviewed_flags(path: Path, overrides_path: Path, inst: pd.DataFrame, 
     for i, row in enumerate(reviewed.itertuples(index=False), start=2):
         rloc = f"{loc} line {i}"
         if row.yahoo_symbol not in known:
-            out.error(rloc, f"{row.yahoo_symbol} is not a price or proxy symbol in instruments.csv")
+            out.error(rloc, f"{row.yahoo_symbol} is not a price, proxy or live symbol in instruments.csv")
         try:
             date = dt.date.fromisoformat(str(row.date))
         except ValueError:
@@ -461,6 +496,75 @@ def _check_reviewed_flags(path: Path, overrides_path: Path, inst: pd.DataFrame, 
             out.error(rloc, "reason is empty")
 
 
+def _check_reconciliation_notes(path: Path, cfg: Config, out: Collector) -> None:
+    """reconciliation_notes.csv: the cause of a reconciliation difference above the threshold (rules section 2)."""
+    loc = f"{path.parent.name}/{path.name}"
+    if not path.exists():
+        out.error(loc, "file not found; it is required, even when it has only the header line")
+        return
+    try:
+        notes = pd.read_csv(path, keep_default_na=False, na_values=[""], dtype="str")
+    except (pd.errors.ParserError, UnicodeDecodeError) as exc:
+        out.error(loc, f"cannot be read: {exc}")
+        return
+    expected = ["measurement_date", "item", "difference", "cause"]
+    if list(notes.columns) != expected:
+        out.error(loc, f"columns must be {expected}")
+        return
+    items = {"Total", "Cash"} | {pie for v in cfg.portfolio.versions for pie in v.pies}
+    seen = set()
+    for i, row in enumerate(notes.itertuples(index=False), start=2):
+        rloc = f"{loc} line {i}"
+        try:
+            date = dt.date.fromisoformat(str(row.measurement_date))
+        except ValueError:
+            out.error(rloc, f"measurement_date {row.measurement_date!r} is not a date (YYYY-MM-DD)")
+            continue
+        if (date + dt.timedelta(days=1)).day != 1 or date < LIVE_INCEPTION:
+            out.error(rloc, f"{date} is not a measurement date (a calendar month-end after {LIVE_INCEPTION})")
+        if row.item not in items:
+            out.error(rloc, f"item {row.item!r} must be Total, Cash or a pie")
+        if (date, row.item) in seen:
+            out.error(rloc, f"{date} {row.item} has more than one note")
+        seen.add((date, row.item))
+        if pd.isna(row.difference) or not NUMBER.match(str(row.difference)):
+            out.error(rloc, f"difference {row.difference!r} is not a number (the difference it explains, for example 0.0062 for +0.62%)")
+        if pd.isna(row.cause) or not str(row.cause).strip():
+            out.error(rloc, "cause is empty")
+        elif looks_like_amount(row.cause):
+            out.error(rloc, "cause seems to contain an amount or quantity; it is published in the report and never contains them")
+
+
+def _check_live_corrections(path: Path, out: Collector) -> None:
+    """live_corrections.csv: every correction of live data (rules section 8), never with amounts or quantities."""
+    loc = f"{path.parent.name}/{path.name}"
+    if not path.exists():
+        out.error(loc, "file not found; it is required, even when it has only the header line")
+        return
+    try:
+        log = pd.read_csv(path, keep_default_na=False, na_values=[""], dtype="str")
+    except (pd.errors.ParserError, UnicodeDecodeError) as exc:
+        out.error(loc, f"cannot be read: {exc}")
+        return
+    expected = ["date", "measurement_date", "what", "why"]
+    if list(log.columns) != expected:
+        out.error(loc, f"columns must be {expected}")
+        return
+    for i, row in enumerate(log.itertuples(index=False), start=2):
+        rloc = f"{loc} line {i}"
+        for name in ["date", "measurement_date"]:
+            try:
+                dt.date.fromisoformat(str(getattr(row, name)))
+            except ValueError:
+                out.error(rloc, f"{name} {getattr(row, name)!r} is not a date (YYYY-MM-DD)")
+        for name in ["what", "why"]:
+            text = getattr(row, name)
+            if pd.isna(text) or not str(text).strip():
+                out.error(rloc, f"{name} is empty")
+            elif looks_like_amount(text):
+                out.error(rloc, f"{name} seems to contain an amount or quantity; this file is public and never contains them")
+
+
 def _check_online(cfg: Config, check_symbol: Callable, pause: float, out: Collector) -> pd.DataFrame:
     """Look up every price and proxy symbol on Yahoo; returns one row per symbol."""
     inst = cfg.instruments
@@ -470,6 +574,8 @@ def _check_online(cfg: Config, check_symbol: Callable, pause: float, out: Collec
         uses.append((row["price_symbol"], row["price_currency"], row["instrument_id"], "price"))
         if pd.notna(row["proxy_symbol"]):
             uses.append((row["proxy_symbol"], row["proxy_currency"], row["instrument_id"], "proxy"))
+        if pd.notna(row["live_symbol"]):
+            uses.append((row["live_symbol"], row["live_currency"], row["instrument_id"], "live"))
 
     results = {}
     for symbol in dict.fromkeys(u[0] for u in uses):
@@ -526,6 +632,8 @@ def run_checks(config_dir: Path, reference_dir: Path, online: bool = False,
     _check_overrides(Path(reference_dir) / "price_overrides.csv", cfg.instruments, out)
     _check_symbol_currencies(cfg.instruments, out)
     _check_reviewed_flags(Path(reference_dir) / "price_flags_reviewed.csv", Path(reference_dir) / "price_overrides.csv", cfg.instruments, out)
+    _check_reconciliation_notes(Path(reference_dir) / "reconciliation_notes.csv", cfg, out)
+    _check_live_corrections(Path(reference_dir) / "live_corrections.csv", out)
     # The analysis checks build the holdings table, which needs a consistent instruments and portfolio
     if not out.findings or all(f.level != "ERROR" for f in out.findings):
         _check_analysis(cfg, out)

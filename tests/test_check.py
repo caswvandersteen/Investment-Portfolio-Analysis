@@ -217,17 +217,17 @@ def test_number_written_as_text_gets_a_hint(config_copy):
 
 def test_main_benchmark_is_fixed_by_the_rules(config_copy):
     edit(config_copy / "config" / "portfolio.yaml", '{"IWDA": 0.5, "CMOD": 0.35, "EIMI": 0.15}', '{"IWDA": 0.6, "CMOD": 0.25, "EIMI": 0.15}')
-    assert_reported(config_copy, "main_benchmark: differs from measurement_rules.md v1.1 section 4.1")
+    assert_reported(config_copy, "main_benchmark: differs from measurement_rules.md v1.2 section 4.1")
 
 
 def test_pie_benchmark_is_fixed_by_the_rules(config_copy):
     edit(config_copy / "config" / "portfolio.yaml", '{"WNRG": 0.7, "NUCL": 0.3}', '{"WNRG": 0.6, "NUCL": 0.4}')
-    assert_reported(config_copy, "pie Energie benchmark: differs from measurement_rules.md v1.1 section 4.1")
+    assert_reported(config_copy, "pie Energie benchmark: differs from measurement_rules.md v1.2 section 4.1")
 
 
 def test_data_check_thresholds_are_fixed_by_the_rules(config_copy):
     edit(config_copy / "config" / "analysis.yaml", "jump_threshold: 0.4", "jump_threshold: 0.5")
-    assert_reported(config_copy, "data_checks.jump_threshold: must be 0.4, as fixed in measurement_rules.md v1.1 section 2")
+    assert_reported(config_copy, "data_checks.jump_threshold: must be 0.4, as fixed in measurement_rules.md v1.2 section 2")
 
 
 @pytest.mark.parametrize("old, new, key", [
@@ -237,7 +237,7 @@ def test_data_check_thresholds_are_fixed_by_the_rules(config_copy):
 def test_bands_are_fixed_by_the_rules(config_copy, old, new, key):
     edit(config_copy / "config" / "portfolio.yaml", old, new)
     assert_reported(config_copy, f"rules.{key}: must be")
-    assert_reported(config_copy, "as fixed in measurement_rules.md v1.1 section 4.3")
+    assert_reported(config_copy, "as fixed in measurement_rules.md v1.2 section 4.3")
 
 
 def test_benchmark_component_must_exist(config_copy):
@@ -289,7 +289,7 @@ def test_malformed_overrides_file(config_copy):
 def test_override_for_unknown_symbol(config_copy):
     path = config_copy / "reference" / "price_overrides.csv"
     path.write_text(path.read_text(encoding="utf-8") + '\nXXX.L,2020-01-01,2020-01-01,drop,"test"\n', encoding="utf-8")
-    assert_reported(config_copy, "XXX.L is not a price or proxy symbol in instruments.csv")
+    assert_reported(config_copy, "XXX.L is not a price, proxy or live symbol in instruments.csv")
 
 
 # ---------------------------------------------------------------------------- price_flags_reviewed.csv
@@ -300,7 +300,7 @@ def add_review(root: Path, line: str) -> None:
 
 
 @pytest.mark.parametrize("line, text", [
-    ('XXX.L,2020-03-13,0.15,real,"test"', "XXX.L is not a price or proxy symbol in instruments.csv"),
+    ('XXX.L,2020-03-13,0.15,real,"test"', "XXX.L is not a price, proxy or live symbol in instruments.csv"),
     ('MSFT,13-03-2020,0.15,real,"test"', "date '13-03-2020' is not a date (YYYY-MM-DD)"),
     ('MSFT,2020-03-13,0.15,real,"test"', "MSFT 2020-03-13 is reviewed twice"),
     ('MSFT,2021-03-13,15%,real,"test"', "return '15%' is not a number"),
@@ -334,6 +334,7 @@ def fake_yahoo(overrides: dict | None = None):
     """check_symbol that answers from the configuration itself, with optional changes per symbol."""
     inst = pd.read_csv(CONFIG_DIR / "instruments.csv", dtype="str", keep_default_na=False, na_values=[""])
     currency = dict(zip(inst["price_symbol"], inst["price_currency"])) | dict(zip(inst["proxy_symbol"].dropna(), inst["proxy_currency"].dropna()))
+    currency |= dict(zip(inst["live_symbol"].dropna(), inst["live_currency"].dropna()))
 
     def check_symbol(symbol, start):
         answer = {"available": True, "yahoo_currency": currency[symbol], "first_date": dt.date(2018, 1, 2), "n_obs": 2000}
@@ -357,6 +358,56 @@ def test_online_reports_missing_symbol_and_wrong_currency():
     assert any("RIO.L (price of RIO): Yahoo quotes it in GBP, instruments.csv says GBp" in t for t in text)
     assert any("NVDA (price of NVDA): no data on Yahoo" in t for t in text)
     assert any("LLY (price of LLY): could not be checked: connection refused" in t for t in text)
+
+
+@pytest.mark.parametrize("name, line, message", [
+    ("reconciliation_notes.csv", "2026-11-29,Total,0.006,cause", "2026-11-29 is not a measurement date"),
+    ("reconciliation_notes.csv", "2026-11-30,Goud,0.006,cause", "item 'Goud' must be Total, Cash or a pie"),
+    ("reconciliation_notes.csv", "2026-11-30,Total,0.6%,cause", "difference '0.6%' is not a number"),
+    ("reconciliation_notes.csv", "2026-11-30,Total,0.006,", "cause is empty"),
+    ("live_corrections.csv", "2026-12-01,2026-11-30,Rows swapped,", "why is empty"),
+    ("live_corrections.csv", "2026-12-01,30-11-2026,Rows swapped,typo", "measurement_date '30-11-2026' is not a date"),
+    ("live_corrections.csv", "2026-12-01,2026-11-30,Value changed to 1234.50 EUR,typo", "seems to contain an amount"),
+])
+def test_live_reference_file_mistakes(config_copy, name, line, message):
+    path = config_copy / "reference" / name
+    path.write_text(path.read_text(encoding="utf-8") + line + "\n", encoding="utf-8")
+    assert_reported(config_copy, message)
+
+
+@pytest.mark.parametrize("name", ["reconciliation_notes.csv", "live_corrections.csv"])
+def test_live_reference_files_are_required(config_copy, name):
+    (config_copy / "reference" / name).unlink()
+    assert_reported(config_copy, "file not found; it is required")
+
+
+def test_online_checks_live_symbols():
+    result = run_checks(CONFIG_DIR, REFERENCE_DIR, online=True, check_symbol=fake_yahoo({"IUSS.DE": {"yahoo_currency": "USD"}}), pause=0)
+    assert [f"{f.location}: {f.message}" for f in result.errors] == ["Yahoo IUSS.DE (live of IUSS): Yahoo quotes it in USD, instruments.csv says EUR"]
+
+
+@pytest.mark.parametrize("column, value, message", [
+    ("live_currency", "", "live_symbol and live_currency must both be filled or both be empty"),
+    ("live_currency", "USD", "live_currency USD differs from listing_currency EUR; the live symbol must be the listing held"),
+    ("live_symbol", "IKSA.L", "live_symbol equals price_symbol; leave live_symbol empty"),
+])
+def test_live_symbol_mistakes(config_copy, column, value, message):
+    path = config_copy / "config" / "instruments.csv"
+    text = path.read_text(encoding="utf-8")
+    old = "IKSA.L,USD,alt_listing,,,IUSS.DE,EUR,"
+    new = {"live_currency": f"IKSA.L,USD,alt_listing,,,IUSS.DE,{value},", "live_symbol": f"IKSA.L,USD,alt_listing,,,{value},EUR,"}[column]
+    assert old in text
+    path.write_text(text.replace(old, new), encoding="utf-8")
+    assert_reported(config_copy, message)
+
+
+def test_live_symbol_only_for_alt_listings(config_copy):
+    path = config_copy / "config" / "instruments.csv"
+    text = path.read_text(encoding="utf-8")
+    old = "MSFT,USD,listing,,,,,"
+    assert old in text
+    path.write_text(text.replace(old, "MSFT,USD,listing,,,MSF.DE,EUR,"), encoding="utf-8")
+    assert_reported(config_copy, "live_symbol is only for series_type alt_listing")
 
 
 def test_online_first_dates():

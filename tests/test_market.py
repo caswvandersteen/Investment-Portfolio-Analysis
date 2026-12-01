@@ -8,6 +8,7 @@ quality flags. They fail, never skip, when the private baseline is missing.
 Unit tests use small synthetic tables and fake downloads; no test uses the network.
 """
 
+import dataclasses
 import datetime as dt
 import hashlib
 import io
@@ -67,7 +68,18 @@ def baseline_overrides() -> bytes:
 
 @pytest.fixture(scope="module")
 def cfg():
-    return load_config(ROOT / "config")
+    """The configuration without live symbols (added in build step 3): the baseline download has no live series."""
+    full = load_config(ROOT / "config")
+    inst = full.instruments.copy()
+    inst[["live_symbol", "live_currency"]] = pd.NA
+    return dataclasses.replace(full, instruments=inst.astype({"live_symbol": "str", "live_currency": "str"}))
+
+
+def test_live_symbols_are_downloaded_as_their_own_series():
+    series = pipeline.build_series(load_config(ROOT / "config").instruments)
+    live = series[series["series"] == "live"]
+    assert len(live) == 9 and set(live["currency"]) == {"EUR"}
+    assert live.set_index("ticker").loc["IUSS", "yahoo_symbol"] == "IUSS.DE"
 
 
 @pytest.fixture(scope="module")
@@ -199,6 +211,8 @@ def test_baseline_findings(md):
 
 def test_every_reviewed_flag_is_on_the_baseline(md):
     reviewed = pd.read_csv(REFERENCE_DIR / "price_flags_reviewed.csv")
+    reviewed = reviewed[reviewed["yahoo_symbol"].isin(md.close.columns)]  # the live symbols of step 3 are not in the baseline download
+    assert len(reviewed) == 17
     flagged = {(s, str(d.date())) for s, d in zip(md.flags["yahoo_symbol"], md.flags["date"])}
     assert set(zip(reviewed["yahoo_symbol"], reviewed["date"])) <= flagged
     for row in reviewed.itertuples():
@@ -590,12 +604,42 @@ def test_sql_checks(bad_rows, fx_rate, failing):
 
 # ---------------------------------------------------------------------------- command line
 
+def config_without_live(folder: Path) -> Path:
+    """A copy of config/ with the live symbols left empty, like the configuration the baseline was made with."""
+    import csv
+    shutil.copytree(ROOT / "config", folder)
+    path = folder / "instruments.csv"
+    rows = list(csv.reader(io.StringIO(path.read_text(encoding="utf-8"), newline="")))
+    cols = [rows[0].index("live_symbol"), rows[0].index("live_currency")]
+    for row in rows[1:]:
+        for c in cols:
+            row[c] = ""
+    buf = io.StringIO(newline="")
+    csv.writer(buf, lineterminator="\n").writerows(rows)
+    path.write_text(buf.getvalue(), encoding="utf-8")
+    return folder
+
+
+def reference_without_live(source: Path, folder: Path) -> Path:
+    """A copy of a reference folder without the reviews of live symbols, which a configuration without them rejects."""
+    shutil.copytree(source, folder)
+    reviewed = pd.read_csv(folder / "price_flags_reviewed.csv", dtype="str", keep_default_na=False)
+    live = set(load_config(ROOT / "config").instruments["live_symbol"].dropna())
+    reviewed[~reviewed["yahoo_symbol"].isin(live)].to_csv(folder / "price_flags_reviewed.csv", index=False, lineterminator="\n")
+    for name in ["reconciliation_notes.csv", "live_corrections.csv"]:
+        if not (folder / name).exists():
+            shutil.copy(REFERENCE_DIR / name, folder)
+    return folder
+
+
 def test_cli_offline_ok_and_failed(cfg, fake_sources, baseline_reference, tmp_path, capsys):
     pipeline.download_market_data(cfg, tmp_path / "processed" / "raw", NOW, **fake_sources)
-    args = ["data", "--offline", "20261129-2100", "--processed-dir", str(tmp_path / "processed"), "--runs-dir", str(tmp_path / "runs")]
+    config_dir = config_without_live(tmp_path / "config")
+    args = ["data", "--offline", "20261129-2100", "--processed-dir", str(tmp_path / "processed"), "--runs-dir", str(tmp_path / "runs"),
+            "--config-dir", str(config_dir)]
 
     # With the baseline overrides: the INDO.PA flag is neither corrected nor reviewed, so nothing is written
-    code = main(args + ["--reference-dir", str(baseline_reference)])
+    code = main(args + ["--reference-dir", str(reference_without_live(baseline_reference, tmp_path / "ref_baseline"))])
     out = capsys.readouterr().out
     assert code == 1
     assert "ERROR  Price INDO.PA 2020-03-13: flagged" in out and "Nothing was written" in out
@@ -605,7 +649,7 @@ def test_cli_offline_ok_and_failed(cfg, fake_sources, baseline_reference, tmp_pa
     shutil.rmtree(tmp_path / "runs")
 
     # With the current reference files (INDO.PA 2020-03-13 dropped): OK, files and manifest written
-    assert main(args + ["--reference-dir", str(REFERENCE_DIR)]) == 0
+    assert main(args + ["--reference-dir", str(reference_without_live(REFERENCE_DIR, tmp_path / "ref_current"))]) == 0
     out = capsys.readouterr().out
     assert "Result: OK, 1 warning. Market data written to" in out and "WARN   HICP:" in out
     assert len(list((tmp_path / "processed" / "market").glob("*.parquet"))) == len(pipeline.MARKET_FILES)
