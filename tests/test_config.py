@@ -40,7 +40,7 @@ def cfg():
 
 def notebook_constants(name: str) -> dict:
     """Every literal assigned to a name in the code cells of a notebook."""
-    nb = nbformat.read(ROOT / "notebooks" / name, as_version=4)
+    nb = nbformat.read(ROOT / "notebooks" / "v1" / name, as_version=4)
     found = {}
     for cell in nb.cells:
         if cell.cell_type != "code":
@@ -167,7 +167,7 @@ def test_values_hard_coded_in_notebook_05_and_risk_module(cfg):
     params = inspect.signature(risk.ewma_volatility).parameters
     assert cfg.analysis["var"]["ewma_lambda"] == params["lam"].default
     assert cfg.analysis["var"]["ewma_seed_days"] == params["seed_days"].default
-    source = "\n".join(c.source for c in nbformat.read(ROOT / "notebooks" / "05_risk.ipynb", as_version=4).cells)
+    source = "\n".join(c.source for c in nbformat.read(ROOT / "notebooks" / "v1" / "05_risk.ipynb", as_version=4).cells)
     assert "rolling(250)" in source and "rolling(52)" in source and "rolling(63)" in source
     assert "np.sqrt(0.94 *" in source
     assert "level = 0.99" in source and cfg.analysis["var"]["backtest_confidence"] == 0.99

@@ -41,7 +41,7 @@ measurement date is 30-11-2026.
 
 ## Power BI dashboard
 
-Notebook `06` exports the results as a star schema (Parquet, which keeps data
+`portfolio run` exports the results as a star schema (Parquet, which keeps data
 types and avoids decimal-comma issues in a Dutch Power BI installation).
 
 - **Single source of truth.** Risk-adjusted metrics (Sharpe, Sortino, drawdown,
@@ -51,7 +51,7 @@ types and avoids decimal-comma issues in a Dutch Power BI installation).
 - **Reconciliation.** Annualised return and volatility are independently
   recalculated in DAX and match the Python results for 2019–now and for 2022.
   A hidden `Checks` page in the report holds this reconciliation.
-- **Integrity checks.** Notebook `06` asserts that every series in the
+- **Integrity checks.** The export asserts that every series in the
   performance table exists in the series dimension, and that every country has
   an English label. The first check was added after finding two unmatched
   series keys.
@@ -65,8 +65,8 @@ types and avoids decimal-comma issues in a Dutch Power BI installation).
 **View the dashboard:** [all pages as PDF](docs/dashboard.pdf), or the
 screenshots below.
 
-The report reads the Parquet export of notebook `06`. Because the source
-workbook is not tracked, the report can only be refreshed locally; the model,
+The report reads the Parquet export of `portfolio run` in `output/powerbi/`.
+Because that export is not tracked, the report can only be refreshed locally; the model,
 relationships and measures can be read as text in
 `powerbi/portfolio_dashboard.SemanticModel/definition/`.
 
@@ -113,7 +113,8 @@ evidence of skill.
 ## Data
 
 The source workbook is not part of this repository (see `.gitignore`).
-The notebooks expect it at `data/raw/portfolio_20261031.xlsx`.
+The notebooks of version 1.0 read it at `data/raw/portfolio_20261031.xlsx`;
+version 2 takes the portfolio from `config/` and does not need it.
 
 Prices come from Yahoo Finance (primary source, with automated jump and spike
 checks and corrections documented in `data/reference/price_overrides.csv`);
@@ -129,15 +130,18 @@ python -m pip install -e .
 python -m pytest
 
 ```
-Run the notebooks in order: 01 to 06
+Run the analysis with `portfolio run` (it downloads the market data, runs the
+model and risk analysis and writes the Power BI tables to `output/powerbi/`);
+the notebooks `01` to `04` then read and explain its outputs.
 
 ## Structure
 
 - `data/raw/` – source workbook (not tracked)
 - `data/reference/` – Yahoo symbol mapping and documented price corrections
-- `data/processed/` – derived data and SQLite database (not tracked, rebuilt by the notebooks)
-- `notebooks/` – `01` holdings, validation and exposure; `02` market data;
-  `03` SQL; `04` backtest and performance; `05` risk; `06` Power BI export
+- `data/processed/` – derived data (not tracked, rebuilt by `portfolio run`; the SQLite database of version 1.0 is removed in build step 5)
+- `notebooks/` – `01` portfolio and exposures; `02` market data; `03`
+  performance; `04` risk; they read the outputs of `portfolio run`. The six
+  notebooks of version 1.0 are kept, frozen, in `notebooks/v1/`
 - `src/portfolio_analysis/` – reusable functions (workbook, market data, backtest, performance, risk)
 - `tests/` – unit tests of the methodology (no look-ahead, within-pie redistribution, proxy splicing, VaR)
 - `output/` – generated tables and figures (not tracked)

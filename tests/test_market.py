@@ -181,8 +181,8 @@ def test_other_sources_parse_like_notebooks_04_and_05(md):
     pd.testing.assert_series_equal(md.hicp, hicp, check_exact=True)
     pd.testing.assert_series_equal(md.real_yield, dfii10, check_exact=True)
 
-    nb04 = (ROOT / "notebooks" / "04_performance.ipynb").read_text(encoding="utf-8")
-    nb05 = (ROOT / "notebooks" / "05_risk.ipynb").read_text(encoding="utf-8")
+    nb04 = (ROOT / "notebooks" / "v1" / "04_performance.ipynb").read_text(encoding="utf-8")
+    nb05 = (ROOT / "notebooks" / "v1" / "05_risk.ipynb").read_text(encoding="utf-8")
     assert 'estr_raw.set_index(pd.to_datetime(estr_raw[\\"TIME_PERIOD\\"]))[\\"OBS_VALUE\\"].sort_index()' in nb04
     assert 'hicp_raw.set_index(pd.PeriodIndex(hicp_raw[\\"TIME_PERIOD\\"], freq=\\"M\\"))[\\"OBS_VALUE\\"].sort_index()' in nb04
     assert 'fred.set_index(pd.to_datetime(fred.iloc[:, 0]))[\\"DFII10\\"].astype(float)' in nb05
