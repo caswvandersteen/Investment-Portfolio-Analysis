@@ -1,7 +1,7 @@
 import pandas as pd
 import pytest
 
-from portfolio_analysis.performance import metrics, to_weekly
+from portfolio_analysis.model.performance import metrics, to_weekly
 
 
 def test_weekly_returns_compound_daily_returns():

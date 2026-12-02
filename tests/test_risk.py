@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from portfolio_analysis.risk import ewma_volatility, historical_var_es, kupiec, normal_var_es, ols, risk_contribution, scenario_impact
+from portfolio_analysis.model.risk import ewma_volatility, historical_var_es, kupiec, normal_var_es, ols, risk_contribution, scenario_impact
 
 
 def test_kupiec_is_zero_when_rate_matches_expectation():

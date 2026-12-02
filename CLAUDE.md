@@ -43,7 +43,8 @@ the step I asked for.
 - Activate: `.\.venv\Scripts\Activate.ps1`
 - Tests: `python -m pytest` (all must pass before a change is done).
 - The package `src/portfolio_analysis` is installed in editable mode
-  (`pip install -e .`). The `portfolio` command is added in build step 1.
+  (`pip install -e .`), with the `portfolio` command: `check`, `data`, `run`,
+  `live` and `pricelist` (`docs/tool_design.md`, section 5).
 - Power BI Desktop is in Dutch: use Dutch menu names when you give me steps.
 
 ## Repository layout
@@ -52,16 +53,19 @@ the step I asked for.
   `analysis.yaml` (tracked and **public**).
 - `src/portfolio_analysis/` – the package: configuration and checks, market
   data, model analysis, live measurement, exports, pipeline and command line
-  (target structure in `docs/tool_design.md`, section 4). Tests in `tests/`.
-- `notebooks/` – `01` to `06` are the old pipeline until they are replaced
-  (build step 4); after that, notebooks only read and explain outputs.
+  (structure in `docs/tool_design.md`, section 4). Tests in `tests/`.
+- `notebooks/` – `01` to `04` only read and explain the outputs of
+  `portfolio run`; `notebooks/learning/` holds learning notebooks (SQL with
+  DuckDB). The notebooks of version 1.0 are in the Git history and, as run,
+  in the frozen baseline.
 - `data/reference/` – price overrides, live corrections, reconciliation notes
   (tracked; never amounts or quantities).
 - `data/raw/` – the workbook and, in `data/raw/live/`, the broker exports
   (`t212/`), the quantity snapshot `quantities_20261127.xlsx` and the recorded
   app values `pie_values.xlsx` (**never tracked**).
 - `data/processed/`, `output/` – derived data, raw downloads, baselines, run
-  manifests, live results (**never tracked**).
+  manifests, live results, price lists (**never tracked**). The workbook is not
+  an input; its price sheet and return archive stopped on 31 October 2026 (D30).
 - `powerbi/` – Power BI project (`.pbip`, model as TMDL, no data cache).
 - `docs/` – `measurement_rules.md`, `tool_design.md`, monthly live reports in
   `docs/live/` (public, no amounts), dashboard screenshots and PDF.

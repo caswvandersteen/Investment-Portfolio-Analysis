@@ -64,6 +64,9 @@ a graphical interface.
 | D27 | The notebooks of version 1.0 move unchanged to `notebooks/v1/` in step 4b; the new notebooks 01 to 04 only read outputs. `notebooks/v1/` is removed in step 5. | Running the old notebook 06 would overwrite the Power BI tables of `portfolio run` with older results. |
 | D28 | The differences between the baseline and the first run on current data are recorded in `docs/baseline_differences.md`, in percent and percentage points (step 4b). | Shows why the figures of version 2 differ from version 1; integrity rule. |
 | D29 | The check of the factor model on the stress windows also shows the actual result over the same Friday-to-Friday weeks as the prediction, next to the result over the exact days of the window (step 4b). | The prediction and the daily result cover slightly different periods (Covid: about 3 of the 4.7 pp gap); found in the review of step 4b. |
+| D30 | The workbook's `Koersdata` and `Archief` sheets stop on 31 October 2026; the price list is a reference (`output/pricelist/<date>.xlsx`), not pasted into the workbook. It gives, per instrument in the order of `instruments.csv`, the Close of the listing the live valuation uses (pence in pounds), its date, the ECB rate and the price in EUR (step 5). This narrows D1. | Six rows of `Koersdata` follow another listing than the tool (NUCL, ASSA B, HBM, EPIN, AMEL, LYXI), and a column holds one currency per row; continuing them with the tool's prices would join series of different price levels. Only `Archief` used the prices, and the backtest and the live record now do its work. |
+| D31 | With `notebooks/v1/` removed (step 5), the tests that compare the configuration with the constants of the notebooks of version 1.0 read them from the frozen baseline (`baseline_20261129/notebooks/`, as run, without the cells the freeze added). The test of the instruments against `yahoo_symbols.csv` is removed with that file. | The baseline holds the same code (checked cell by cell); the migration of the symbols was proven in step 1, and the golden tests on the 18 Power BI tables cover them. |
+| D32 | SQLite is removed from the pipeline, the notebooks and `data/processed/`; one golden test still reads the frozen `portfolio.db` of the baseline, read-only, with Python's built-in `sqlite3` (step 5). | The baseline stays unchanged and no extra package is needed. |
 
 ## 3. Input
 
@@ -217,9 +220,9 @@ src/portfolio_analysis/
   data/                    Yahoo, ECB (FX, €STR), Eurostat (HICP), FRED; quality checks;
                            EUR conversion; proxy splicing
   model/                   backtest, performance, risk, scenarios
-  live/                    broker (current broker.py), positions, cash,
-                           valuation, TWR and MWR, reconciliation, comparisons
-  export/                  Power BI star schema, monthly report, price list
+  live/                    broker export, positions, cash, valuation, TWR and
+                           MWR, reconciliation, comparisons, monthly report
+  export/                  Power BI star schema, price list
   sql/                     DuckDB data-quality queries
   pipeline.py              stages, run manifest
   cli.py                   `portfolio` commands
@@ -244,13 +247,14 @@ tests/                     unit, golden and end-to-end tests
    Stages 3 and 4 write to `data/processed/model/`: the 16 tables of notebooks
    04 and 05 in the form they stored them, and the values they only displayed
    (D26).
-5. Export → `output/powerbi/*.parquet` (same schema as version 1.0) and, in
-   step 5, the price list.
+5. Export → `output/powerbi/*.parquet` (same schema as version 1.0). The
+   price list is a separate command (section 5).
 
 `portfolio run` computes stages 3 to 5 in memory and writes market/, model/
 and output/powerbi/ only when no stage fails; each folder is replaced as a
 whole and carries a run.json naming the run. The tables of version 1.0 in
-`data/processed/` itself are no longer written and are removed in step 5.
+`data/processed/` itself are no longer written; they were removed in step 5
+(the frozen baseline keeps its copy).
 
 **Rules for the pipeline:**
 
@@ -291,7 +295,16 @@ whole and carries a run.json naming the run. The tables of version 1.0 in
   to `docs/live/<YYYY-MM>.md`. It refuses to run on uncommitted changes;
   `--draft` runs anyway and writes the report only to
   `output/live/<date>/report_draft.md`.
-- `portfolio pricelist --date YYYY-MM-DD`: EUR closing prices for the workbook.
+- `portfolio pricelist --date YYYY-MM-DD`: closing prices and ECB rates on a
+  date, as a reference (D30), in `output/pricelist/<date>.xlsx`. It reads
+  `data/processed/market/` and follows the rules of the live valuation: the
+  listing held, the last price and rate on or before the date, a stop when
+  one is older than `max_stale_days` business days or when the market data
+  was downloaded before 22:30 Amsterdam time on the date (also on a weekend
+  date, as for `portfolio live`). A date before the first portfolio version
+  is refused, because the pie of each holding comes from the version valid on
+  the date. The About sheet and the manifest name the run that wrote the
+  market data.
 
 Every command says what it did and where the results are.
 
@@ -380,9 +393,11 @@ results. Known changes, all keeping results identical:
 - The next-day EWMA volatility uses `1 - ewma_lambda` from `analysis.yaml`
   where notebook 05 wrote the literal 0.06 (a difference of about 1e-17).
 - In step 5, notebook 03 (kept until then in `notebooks/v1/`, D27) is
-  rewritten on DuckDB in `notebooks/learning/`; its
-  data-quality queries become checks in `sql/` that the pipeline runs.
-- SQLite is removed after the golden tests pass.
+  rewritten on DuckDB in `notebooks/learning/03_sql_basics.ipynb`, on the
+  Parquet outputs. Its two data checks needed no new check in `sql/`: that
+  every holding has a symbol is checked by `portfolio check`, and its count
+  of proxy days is information, guarded by `sql/market/03_proxy_only_before_actual.sql`.
+- SQLite is removed after the golden tests pass (D32).
 
 ## 8. Other asset classes (later)
 
@@ -439,7 +454,13 @@ when reported numbers are affected → Cas approves → commit by file name.
    baseline, exactly, from its own tables and end to end from its raw
    downloads.
 5. **Clean-up.** Price list, README rewrite (including D2), removal of SQLite
-   and old notebooks, update of `CLAUDE.md`.
+   and old notebooks, update of `CLAUDE.md`. Done with D30 to D32: the price
+   list as a reference; notebook 03 on DuckDB in `notebooks/learning/`;
+   removed are `notebooks/v1/`, `data/reference/yahoo_symbols.csv`, the
+   one-off scripts `migrate_workbook.py` and `freeze_baseline.py` (both in the
+   Git history up to commit eef885b), the reading of the workbook
+   (`workbook.py` and its layout in `config.py`) and the modules that only
+   re-exported moved functions for the old notebooks.
 
 Later, each with its own design step: other asset classes (gold first), live
 pages in Power BI, a monitor for the thesis signals, the Trading 212 API with a

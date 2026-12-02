@@ -440,12 +440,16 @@ def test_command_with_errors(config_copy, capsys):
 
 
 def test_command_online(monkeypatch, capsys):
-    import portfolio_analysis.market_data as market_data
+    import portfolio_analysis.data.yahoo as yahoo
 
-    monkeypatch.setattr(market_data, "check_symbol", fake_yahoo())
+    # run_checks imports check_symbol from data.yahoo when it runs; patching it there keeps the test off the network
+    calls = []
+    fake = fake_yahoo()
+    monkeypatch.setattr(yahoo, "check_symbol", lambda symbol, start: calls.append(symbol) or fake(symbol, start))
     monkeypatch.setattr("portfolio_analysis.check.time.sleep", lambda s: None)
     assert main(["check", "--online", "--config-dir", str(CONFIG_DIR), "--reference-dir", str(REFERENCE_DIR)]) == 0
     assert "symbols checked" in capsys.readouterr().out
+    assert calls, "the fake was used, not Yahoo"
 
 
 def test_command_without_config_folder(tmp_path, capsys):

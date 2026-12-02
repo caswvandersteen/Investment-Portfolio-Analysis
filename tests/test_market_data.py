@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from portfolio_analysis.market_data import apply_overrides, ticker_returns, to_eur
+from portfolio_analysis.data.eur import apply_overrides, ticker_returns, to_eur
 
 
 def test_pence_are_converted_and_divided_by_fx():

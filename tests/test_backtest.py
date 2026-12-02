@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from portfolio_analysis.backtest import backtest, month_ends, rebalance_weights, universe_changes
+from portfolio_analysis.model.backtest import backtest, month_ends, rebalance_weights, universe_changes
 
 
 @pytest.fixture

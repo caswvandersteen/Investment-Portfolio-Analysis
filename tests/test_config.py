@@ -1,8 +1,12 @@
-"""The configuration in config/ against its sources: the frozen baseline, yahoo_symbols.csv and the notebooks.
+"""The configuration in config/ against its sources: the frozen baseline and the notebooks of version 1.0.
 
-These tests prove the one-off migration (scripts/migrate_workbook.py) copied
-everything unchanged. The baseline is private (data/processed/ is never
-tracked); when it is missing the holdings test fails instead of being skipped.
+These tests prove the one-off migration of build step 1 copied everything
+unchanged (the migration script and data/reference/yahoo_symbols.csv were
+removed in build step 5; the 18 Power BI tables of the golden tests cover the
+symbols). The notebooks of version 1.0 are read from the frozen baseline, where
+they were stored after running them (D31); the cells the freeze added are left
+out. The baseline is private (data/processed/ is never tracked); when it is
+missing the tests fail instead of being skipped.
 """
 
 import ast
@@ -38,14 +42,19 @@ def cfg():
     return load_config(CONFIG_DIR)
 
 
+def v1_code(name: str) -> list[str]:
+    """The code cells of a notebook of version 1.0, as stored in the baseline, without the cells the freeze added."""
+    path = BASELINE / "notebooks" / name
+    assert path.exists(), f"Baseline not found: {path}"
+    cells = nbformat.read(path, as_version=4).cells
+    return [c.source for c in cells if c.cell_type == "code" and not c.source.lstrip().startswith("# baseline-injected")]
+
+
 def notebook_constants(name: str) -> dict:
-    """Every literal assigned to a name in the code cells of a notebook."""
-    nb = nbformat.read(ROOT / "notebooks" / "v1" / name, as_version=4)
+    """Every literal assigned to a name in the code cells of a notebook of version 1.0."""
     found = {}
-    for cell in nb.cells:
-        if cell.cell_type != "code":
-            continue
-        for node in ast.parse(cell.source).body:
+    for source in v1_code(name):
+        for node in ast.parse(source).body:
             if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
                 try:
                     found[node.targets[0].id] = ast.literal_eval(node.value)
@@ -62,7 +71,7 @@ def to_dates(window):
 
 def test_holdings_equal_baseline_column_by_column(cfg):
     path = BASELINE / "processed" / "holdings.parquet"
-    assert path.exists(), f"Baseline not found: {path}. Run scripts/freeze_baseline.py first."
+    assert path.exists(), f"Baseline not found: {path}"
     baseline = pd.read_parquet(path)
     built = build_holdings(cfg.instruments, cfg.portfolio.versions[0])
 
@@ -83,22 +92,7 @@ def test_version_1_is_at_inception(cfg):
         cfg.portfolio.version_on(dt.date(2026, 10, 30))
 
 
-# ---------------------------------------------------------------------------- instruments versus yahoo_symbols.csv
-
-def test_instruments_match_yahoo_symbols(cfg):
-    symbols = pd.read_csv(ROOT / "data" / "reference" / "yahoo_symbols.csv", keep_default_na=False, na_values=[""], dtype="str")
-    migrated = cfg.instruments[cfg.instruments["instrument_id"].isin(symbols["ticker"])]
-    inst = migrated.set_index("instrument_id")
-    assert list(inst.index) == list(symbols["ticker"]), "Every row of yahoo_symbols.csv is migrated, in the same order"
-    mapping = {
-        "role": "instrument_role", "yahoo_symbol": "price_symbol", "series_type": "series_type",
-        "expected_currency": "price_currency", "note": "note", "proxy_symbol": "proxy_symbol", "proxy_currency": "proxy_currency",
-    }
-    assert set(mapping) == set(symbols.columns) - {"ticker"}, "Every column of yahoo_symbols.csv is migrated"
-    for source, target in mapping.items():
-        pd.testing.assert_series_equal(inst[target].reset_index(drop=True), symbols[source], check_names=False, obj=f"{source} -> {target}")
-    assert (inst["price_source"] == "yahoo").all()
-
+# ---------------------------------------------------------------------------- instruments versus the notebooks
 
 def test_ecb_currencies_derived_as_in_notebook_02(cfg):
     assert set(ecb_currencies(cfg.instruments)) == set(notebook_constants("02_market_data.ipynb")["ECB_CURRENCIES"])
@@ -162,12 +156,12 @@ def test_values_hard_coded_in_notebook_05_and_risk_module(cfg):
     """Settings that were literals in code, not named constants: check they still read the same."""
     import inspect
 
-    from portfolio_analysis import risk
+    from portfolio_analysis.model import risk
 
     params = inspect.signature(risk.ewma_volatility).parameters
     assert cfg.analysis["var"]["ewma_lambda"] == params["lam"].default
     assert cfg.analysis["var"]["ewma_seed_days"] == params["seed_days"].default
-    source = "\n".join(c.source for c in nbformat.read(ROOT / "notebooks" / "v1" / "05_risk.ipynb", as_version=4).cells)
+    source = "\n".join(v1_code("05_risk.ipynb"))
     assert "rolling(250)" in source and "rolling(52)" in source and "rolling(63)" in source
     assert "np.sqrt(0.94 *" in source
     assert "level = 0.99" in source and cfg.analysis["var"]["backtest_confidence"] == 0.99

@@ -1,43 +1,60 @@
 # Investment Portfolio Analysis
 
-A Python, SQL and Power BI project on my own long-term equity portfolio:
-55 positions in six sub-portfolios ("pies"), split over two blocks of 50%
-each. Block A (Growth & Quality) and block B (Macro thesis: energy, mining,
+A Python, SQL and Power BI tool for my own long-term equity portfolio: 55
+positions in six sub-portfolios ("pies"), split over two blocks of 50% each.
+Block A (Growth & Quality) and block B (Macro thesis: energy, mining,
 multipolar world) are designed as complementary answers to uncertainty about
 inflation, interest rates and geopolitics.
+
+The portfolio is defined in a few text files in [`config/`](config/). Adding,
+removing or replacing a position is a change there; `portfolio check` and
+`portfolio run` then rebuild the full analysis (market data, backtest,
+performance, risk, scenarios and the Power BI tables) without manual work in
+Excel, notebooks or Power BI. A monthly live record measures the actual
+portfolio against rules fixed in advance.
 
 ## Scope
 
 This repository covers the equity portfolio only, which is one part of my
 total balance sheet. Physical gold and silver and self-custodied bitcoin are
-out of scope. Everything before 31-10-2026, the inception of the live record,
-is a backtest of today's selection and contains hindsight. The first live
-measurement date is 30-11-2026.
+out of scope for now; the configuration is prepared for other asset classes.
+Everything before 31 October 2026, the inception of the live record, is a
+backtest of today's selection and contains hindsight. The first live
+measurement date was 30 November 2026.
 
-## Status
+Nothing in this repository shows amounts: no values, deposits, cash,
+quantities or portfolio size. Only weights, returns and percentages are
+published.
 
-- [x] Load holdings from six sheets into one clean table
-- [x] Validation against the workbook's control sheet (weights, target weights,
-      position counts, duplicates, currency split)
-- [x] Exposure by block, pie, asset type, country, and listing vs economic
-      currency, reconciled with the workbook's exposure matrix
-- [x] Market data: Yahoo Finance prices, ECB exchange rates, documented proxies
-      and price corrections, stored in SQLite
-- [x] SQL on the portfolio database, including data-quality checks
-- [x] Backtest of current weights (monthly rebalanced and buy-and-hold) against
-      the main and look-through benchmarks, with a reconciliation with the
-      workbook's return archive
-- [x] Risk: correlation between blocks, real-rate sensitivity, VaR/ES with a
-      VaR backtest, risk contribution, historical stress tests, currency risk
-- [x] Scenario analysis per macro regime (factor model), Taiwan shock in two variants, real returns
-- [x] Power BI data model (star schema) with measures reconciled against Python
-- [x] Dashboard page 1: composition and exposure
-- [x] Dashboard page 2: performance versus benchmark, rebased to any date selection
-- [x] Dashboard page 3: risk contribution, scenarios, Taiwan shock and stress tests
-- [x] Dashboard page 4: VaR/ES by method, Kupiec backtest, rolling correlation and volatility
-- [ ] Live record from 31 October 2026 (inception), measured monthly from the
-      first measurement date, 30 November 2026 (rules fixed in advance:
-      [docs/measurement_rules.md](docs/measurement_rules.md))
+## What the tool does
+
+| Command | What it does |
+|---|---|
+| `portfolio check` | Validates `config/` without network: IDs, ISINs, weights that sum to 1, currency splits, benchmarks, portfolio versions. `--online` also checks every price symbol and its currency on Yahoo. |
+| `portfolio data` | Downloads prices (Yahoo Close and Adj Close), ECB exchange rates, €STR, HICP (Eurostat) and the US real yield (FRED), stores the raw download, runs the quality checks and writes the EUR returns. |
+| `portfolio run` | Market data, model analysis, risk analysis and the Power BI export in one run. Results are written only when no stage fails, and each output folder is replaced as a whole. |
+| `portfolio live --date YYYY-MM-DD` | The live measurement up to a month-end, from the broker export and the values recorded in the app; writes the monthly report to [`docs/live/`](docs/live/). Refuses to run on uncommitted changes. |
+| `portfolio pricelist --date YYYY-MM-DD` | Closing prices and ECB rates on a date, as a reference spreadsheet. |
+
+`--offline YYYYMMDD-HHMM` makes `data` and `run` use a stored raw download
+instead of the network, so a run can be repeated on exactly the same data.
+`data`, `run`, `live` and `pricelist` write a run manifest to `output/runs/`
+with the git commit, a hash of each input file, the last date of each data
+source and the result of every check.
+
+## Live record
+
+The live record starts on 31 October 2026 and is measured on every calendar
+month-end, following [`docs/measurement_rules.md`](docs/measurement_rules.md):
+time-weighted and money-weighted returns, comparison with the main benchmark,
+the look-through benchmark per pie and the model portfolio at target weights,
+the weight of each pie against its band, and a reconciliation with the values
+shown in the Trading 212 app. The rules were committed before the first
+result was known and change only under their section 8. No annualised figures
+are reported before 12 months, and no risk measures before 6 months. The
+backtest and the live record are never chained into one series.
+
+Monthly reports: [`docs/live/`](docs/live/) (the first covers November 2026).
 
 ## Power BI dashboard
 
@@ -53,12 +70,10 @@ types and avoids decimal-comma issues in a Dutch Power BI installation).
   A hidden `Checks` page in the report holds this reconciliation.
 - **Integrity checks.** The export asserts that every series in the
   performance table exists in the series dimension, and that every country has
-  an English label. The first check was added after finding two unmatched
-  series keys.
+  an English label.
 - **Reading notes.** The country chart shows country of domicile or listing;
   most UCITS ETFs are domiciled in Ireland, so the economic currency exposure
-  is the better view of economic risk. The top-10 table shows 11 rows because
-  three positions share the same weight at rank 9.
+  is the better view of economic risk.
 - **Rebasing.** Growth and drawdown are recalculated in DAX from the start of
   any date selection, so a period such as 2022 starts at 1 and is compared fairly.
 
@@ -66,8 +81,8 @@ types and avoids decimal-comma issues in a Dutch Power BI installation).
 screenshots below.
 
 The report reads the Parquet export of `portfolio run` in `output/powerbi/`.
-Because that export is not tracked, the report can only be refreshed locally; the model,
-relationships and measures can be read as text in
+Because that export is not tracked, the report can only be refreshed locally;
+the model, relationships and measures can be read as text in
 `powerbi/portfolio_dashboard.SemanticModel/definition/`.
 
 ![Composition](docs/dashboard_composition.png)
@@ -76,32 +91,39 @@ relationships and measures can be read as text in
 ![Risk 2/2](docs/dashboard_risk_2.png)
 ![Risk models](docs/dashboard_risk_models.png)
 
-## Key findings (backtest 2019-2026)
+## Key findings (backtest 2019–2026)
 
 These describe how the current selection *would have behaved*; they are not
-evidence of skill.
+evidence of skill. Figures from the run on the download of 1 December 2026.
 
+- **Return and risk.** The monthly rebalanced portfolio returned 20.8% a year
+  at a volatility of 17.1% (Sharpe 1.12, maximum drawdown −35.3%), against
+  12.5% a year for the main benchmark.
 - **Diversification depends on the regime.** Weekly correlation between the
-  blocks is 0.62 overall, 0.17 at its low in the 2022 rate shock (block B
-  +12.6% while block A fell 24.5%) and 0.88 in the Covid crash (both blocks
-  fell, block B more).
+  blocks is 0.63 over the full period; its 52-week value fell to 0.17 in the
+  2022 rate shock (block B +12.6% while block A fell 24.5%) and rose to 0.89
+  in the Covid crash (both blocks fell, block B more).
 - **The real interest rate is the shared driver.** Both blocks fall
   significantly when the US 10-year real yield rises, also after controlling
   for the equity market; mining and quality pies are the most sensitive.
 - **Risk is split 50/50 between the blocks**, matching the capital split;
   mining carries the largest risk share relative to its capital weight.
 - **Only filtered historical simulation passes the VaR backtest.** Fixed-window
-  and EWMA-normal models fail the Kupiec test (too slow, or tails too thin);
-  99% one-day ES is about 40% higher historically than under a normal
-  distribution.
+  and EWMA-normal models fail the Kupiec test (too slow, or tails too thin).
+  The 99% one-day expected shortfall is 4.7% historically, against 2.8% under
+  a normal distribution.
 - **Effective USD exposure is about two thirds**, well above the 44% listing
   and 49% economic USD share, because several other currencies move with the
   dollar.
 
+Why these figures differ slightly from version 1.0 of the analysis (two price
+corrections, a newer download, the HICP from Eurostat) is shown effect by
+effect in [`docs/baseline_differences.md`](docs/baseline_differences.md).
+
 ## Method and limitations
 
 - **Hindsight and selection bias**: today's positions, chosen in 2026.
-- **Coverage**: about 91-93% of today's weight has data in 2020 and 2022;
+- **Coverage**: about 91–93% of today's weight has data in 2020 and 2022;
   missing positions are redistributed within their pie.
 - **Proxies**: four funds use a fund on the same or a near-identical index
   before their own data starts (notably EPIN until February 2026).
@@ -109,42 +131,81 @@ evidence of skill.
   co-movement, so correlations and regressions use weekly returns.
 - **FX**: ECB reference rates (14:15 CET) versus later closing prices add
   noise to daily EUR returns.
+- **Live record versus model**: benchmark and model returns are total returns
+  before withholding tax and without costs; the portfolio is measured after
+  both (rules section 4).
 
 ## Data
 
-The source workbook is not part of this repository (see `.gitignore`).
-The notebooks of version 1.0 read it at `data/raw/portfolio_20261031.xlsx`;
-version 2 takes the portfolio from `config/` and does not need it.
-
-Prices come from Yahoo Finance (primary source, with automated jump and spike
-checks and corrections documented in `data/reference/price_overrides.csv`);
-the manually maintained workbook is used as an independent check.
-Exchange rates and €STR come from the ECB, the US real yield from FRED.
+- **Prices:** Yahoo Finance, with automated jump and spike checks. A
+  suspicious price is flagged and stops the run; a correction is made only
+  after checking a third source and is recorded with its reason in
+  [`data/reference/price_overrides.csv`](data/reference/price_overrides.csv).
+  The live valuation uses Close; benchmarks and the model portfolio use Adj
+  Close.
+- **Independent check on prices:** the monthly reconciliation with the values
+  shown in the Trading 212 app (rules section 2). In version 1.0 a manually
+  kept price sheet in my workbook played that role; since the tool supplies
+  the prices, the app is the source that is independent of Yahoo.
+- **Rates and macro data:** ECB exchange rates and €STR, euro-area HICP from
+  Eurostat, the US 10-year real yield (DFII10) from FRED.
+- **The workbook** is no longer an input: it keeps private calculations such
+  as the monthly DCA amounts. Its price sheet and return archive stopped on
+  31 October 2026; the backtest and the live record now do their work.
+- **Private data** stay local and are never tracked: the workbook and broker
+  exports in `data/raw/`, derived data in `data/processed/` and all results
+  in `output/`.
 
 ## Setup (Windows)
+
 ```
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 python -m pip install -e .
 python -m pytest
+```
+
+Then:
 
 ```
-Run the analysis with `portfolio run` (it downloads the market data, runs the
-model and risk analysis and writes the Power BI tables to `output/powerbi/`);
-the notebooks `01` to `04` then read and explain its outputs.
+portfolio check
+portfolio run
+```
+
+The golden tests compare the package with a private, frozen baseline of
+version 1.0 and therefore only pass on my own machine.
+
+## Replacing a position
+
+1. Add or change rows in `config/instruments.csv` (edited in a text editor,
+   never in Excel, which damages the file in a Dutch installation).
+2. Add a version to `config/portfolio.yaml` with `valid_from` and `reason`.
+3. Run `portfolio check --online` and fix what it reports.
+4. Commit the config files, before the analysis is run on them.
+5. Run `portfolio run`, then refresh the report in Power BI.
 
 ## Structure
 
-- `data/raw/` – source workbook (not tracked)
-- `data/reference/` – Yahoo symbol mapping and documented price corrections
-- `data/processed/` – derived data (not tracked, rebuilt by `portfolio run`; the SQLite database of version 1.0 is removed in build step 5)
-- `notebooks/` – `01` portfolio and exposures; `02` market data; `03`
-  performance; `04` risk; they read the outputs of `portfolio run`. The six
-  notebooks of version 1.0 are kept, frozen, in `notebooks/v1/`
-- `src/portfolio_analysis/` – reusable functions (workbook, market data, backtest, performance, risk)
-- `tests/` – unit tests of the methodology (no look-ahead, within-pie redistribution, proxy splicing, VaR)
-- `output/` – generated tables and figures (not tracked)
-- `powerbi/` – Power BI project (report and semantic model as text; data cache not tracked)
-- `docs/` – dashboard screenshots
+- `config/` – the portfolio: `instruments.csv`, `portfolio.yaml` (dated
+  versions with holdings and target weights), `analysis.yaml` (settings)
+- `src/portfolio_analysis/` – the package: configuration and checks
+  (`config.py`, `check.py`), market data (`data/`, `sql/` with the DuckDB
+  data-quality checks), model and risk analysis (`model/`), live measurement
+  (`live/`), exports (`export/`), the stages (`pipeline.py`) and the command
+  (`cli.py`)
+- `tests/` – unit tests of the methodology and golden tests against the
+  frozen baseline
+- `notebooks/` – `01` portfolio, `02` market data, `03` performance, `04`
+  risk: they read and explain the outputs of `portfolio run`;
+  `learning/03_sql_basics` is SQL with DuckDB on the same outputs
+- `scripts/explain_differences.py` – the tables of `docs/baseline_differences.md`
+- `data/reference/` – price corrections, reviewed price flags, live
+  corrections and reconciliation notes (never amounts)
+- `powerbi/` – Power BI project (report and semantic model as text; data
+  cache not tracked)
+- `docs/` – measurement rules, tool design, monthly live reports, the
+  differences with version 1.0, dashboard screenshots and PDF
 
+The design, its decisions and the build order are in
+[`docs/tool_design.md`](docs/tool_design.md).

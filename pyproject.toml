@@ -10,7 +10,7 @@ requires-python = ">=3.12"
 dependencies = ["pandas", "numpy", "openpyxl", "pyarrow", "yfinance", "matplotlib", "pyyaml", "duckdb"]
 
 [project.optional-dependencies]
-# Tests, and running the notebooks headless to freeze a baseline (scripts/freeze_baseline.py)
+# Tests, and running the notebooks headless
 dev = ["pytest", "nbclient", "nbformat", "ipykernel"]
 
 [project.scripts]
