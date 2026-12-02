@@ -63,7 +63,7 @@ def valuation_symbols(instruments: pd.DataFrame) -> pd.DataFrame:
     })
 
 
-def _last_on_or_before(series: pd.Series, dates: pd.DatetimeIndex, what: str, max_stale: int) -> pd.Series:
+def last_on_or_before(series: pd.Series, dates: pd.DatetimeIndex, what: str, max_stale: int) -> pd.Series:
     """The last value on or before each date; an error when it is older than `max_stale` business days or missing."""
     s = series.dropna()
     position = s.index.searchsorted(dates, side="right") - 1
@@ -84,13 +84,13 @@ def eur_prices(instruments: pd.DataFrame, ids: list[str], market: Market, dates:
         symbol, currency = symbols.loc[instrument_id, "symbol"], symbols.loc[instrument_id, "currency"]
         if symbol not in market.close.columns:
             raise MeasureError(f"{instrument_id}: no prices for {symbol} in the market data; run `portfolio data` again")
-        local = _last_on_or_before(market.close[symbol], dates, f"price {symbol} ({instrument_id})", max_stale)
+        local = last_on_or_before(market.close[symbol], dates, f"price {symbol} ({instrument_id})", max_stale)
         if currency == "GBp":
             local, currency = local / 100, "GBP"
         if currency != "EUR":
             if currency not in market.fx.columns:
                 raise MeasureError(f"{instrument_id}: no ECB rate for {currency}")
-            local = local / _last_on_or_before(market.fx[currency], dates, f"ECB rate {currency}", max_stale)
+            local = local / last_on_or_before(market.fx[currency], dates, f"ECB rate {currency}", max_stale)
         out[instrument_id] = local
     return pd.DataFrame(out, index=dates)
 

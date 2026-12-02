@@ -8,13 +8,14 @@
     portfolio run --offline YYYYMMDD-HHMM   the same from a stored raw download, without network
     portfolio live --date YYYY-MM-DD        live measurement up to a measurement date; report in docs/live/
     portfolio live --date ... --draft       the same on uncommitted changes; report only in output/live/
+    portfolio pricelist --date YYYY-MM-DD   closing prices and ECB rates on a date (output/pricelist/<date>.xlsx)
 
-Run it from the repository root. The price list follows in build step 5
-(docs/tool_design.md, section 5).
+Run it from the repository root.
 """
 
 import argparse
 import datetime as dt
+import json
 import sys
 from pathlib import Path
 
@@ -288,6 +289,62 @@ def cmd_live(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_pricelist(args: argparse.Namespace) -> int:
+    from .export.pricelist import build_pricelist, write_pricelist
+    from .live.measure import MeasureError
+    from .live.run import load_market
+
+    started = dt.datetime.now().astimezone()
+    date = args.date
+    config_dir, reference_dir = Path(args.config_dir), Path(args.reference_dir)
+    print(f"portfolio pricelist --date {date}")
+    print()
+
+    result = run_checks(config_dir, reference_dir)
+    if result.errors:
+        _print_findings(result.findings)
+        print("Result: the configuration has errors (see `portfolio check`); no price list was made.")
+        return 1
+    cfg = result.config
+    command = f"portfolio pricelist --date {date}"
+    inputs = [config_dir / n for n in INPUT_FILES] + [reference_dir / n for n in REFERENCE_FILES]
+    run_dir = pipeline.new_run_dir(Path(args.runs_dir), started)
+    findings = [f for f in result.findings if f.level != "INFO"]
+    pl, outputs, extra = None, {}, {"pricelist_date": date.isoformat()}
+    try:
+        market_dir = Path(args.processed_dir) / "market"
+        market = load_market(cfg, market_dir)
+        market_run = json.loads((market_dir / "run.json").read_text(encoding="utf-8")).get("run", "unknown")
+        extra.update({"market_raw_folder": market.raw_folder, "market_run": market_run,
+                      "market_sha256": {n: raw.sha256(market_dir / n) for n in ["prices_close_local.parquet", "fx_ecb.parquet"]}})
+        pl = build_pricelist(cfg, market, date)
+    except (MeasureError, OSError, KeyError) as exc:
+        findings.append(Finding("ERROR", "Price list", str(exc)))
+    if pl is not None:
+        try:
+            target = write_pricelist(pl, Path(args.output_dir), market_run)
+            outputs[pipeline._rel(target)] = raw.sha256(target)
+        except OSError as exc:
+            findings.append(Finding("ERROR", "Writing the price list", f"{exc}. If Excel has the file open, close it and run again"))
+    manifest = pipeline.write_manifest(run_dir, command, cfg, inputs, None, outputs, started, findings, extra)
+
+    _print_findings(findings)
+    n_err, warn_text = _counts(findings)
+    if not n_err:
+        dates = pl.prices["price_date"].value_counts().sort_index(ascending=False)
+        print(f"{len(pl.prices)} prices; price dates: " + ", ".join(f"{d} ({n})" for d, n in dates.items()))
+        other = pl.prices.loc[pl.prices["note"] != "", "instrument_id"].tolist()
+        if other:
+            print(f"Priced on another listing than the one held (not on Yahoo): {', '.join(other)}")
+        print("ECB rates: " + ", ".join(f"{r.currency} {r.rate:g} ({r.rate_date})" for r in pl.fx.itertuples()))
+    print(f"Run manifest: {manifest}")
+    if n_err:
+        print(f"Result: {n_err} error{'s' if n_err != 1 else ''}, {warn_text}. No price list was written.")
+        return 1
+    print(f"Result: OK, {warn_text}. Price list written to {target}.")
+    return 0
+
+
 def _date(value: str) -> dt.date:
     try:
         return dt.date.fromisoformat(value)
@@ -336,6 +393,15 @@ def build_parser() -> argparse.ArgumentParser:
     live.add_argument("--docs-dir", default="docs/live", help="folder for the public report (default: docs/live)")
     live.add_argument("--runs-dir", default="output/runs", help="folder for run manifests (default: output/runs)")
     live.set_defaults(func=cmd_live)
+
+    pricelist = commands.add_parser("pricelist", help="closing prices and ECB rates on one date, as a reference (.xlsx)")
+    pricelist.add_argument("--date", required=True, type=_date, help="the date of the prices (YYYY-MM-DD)")
+    pricelist.add_argument("--config-dir", default="config", help="folder with the config files (default: config)")
+    pricelist.add_argument("--reference-dir", default="data/reference", help="folder with price_overrides.csv and price_flags_reviewed.csv")
+    pricelist.add_argument("--processed-dir", default="data/processed", help="folder with market/ (default: data/processed)")
+    pricelist.add_argument("--output-dir", default="output/pricelist", help="folder for the price list (default: output/pricelist)")
+    pricelist.add_argument("--runs-dir", default="output/runs", help="folder for run manifests (default: output/runs)")
+    pricelist.set_defaults(func=cmd_pricelist)
     return parser
 
 
