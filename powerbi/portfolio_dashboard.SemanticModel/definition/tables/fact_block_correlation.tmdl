@@ -1,0 +1,30 @@
+table fact_block_correlation
+	lineageTag: ce4eeb16-0bd9-4ade-8a06-896c9aeb460f
+
+	column period
+		dataType: string
+		lineageTag: 64d9dd15-988b-4e8c-a8ed-2a5d407ab65d
+		summarizeBy: none
+		sourceColumn: period
+
+		annotation SummarizationSetBy = Automatic
+
+	column correlation
+		dataType: double
+		formatString: 0.00
+		lineageTag: 49ffb59a-3733-4f73-8d4f-2bf67e4e2c39
+		summarizeBy: none
+		sourceColumn: correlation
+
+		annotation SummarizationSetBy = User
+
+	partition fact_block_correlation = m
+		mode: import
+		source =
+				let
+				  Bron = Parquet.Document(File.Contents(ExportFolder & "fact_block_correlation.parquet"))
+				in
+				  Bron
+
+	annotation PBI_ResultType = Table
+

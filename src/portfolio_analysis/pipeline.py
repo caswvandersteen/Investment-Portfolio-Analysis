@@ -49,7 +49,7 @@ from .check import Collector, Finding
 from .config import Config, build_holdings, ecb_currencies
 from .data import ecb, eurostat, fred, quality, raw
 from .data.eur import apply_overrides, ticker_returns, to_eur
-from .export.powerbi import build_powerbi
+from .export.powerbi import build_added, build_powerbi
 from .model.analysis import ModelResult, run_model
 from .model.risk_stage import run_risk
 
@@ -564,7 +564,7 @@ class Analysis:
     model: ModelResult
     tables: dict[str, pd.DataFrame]  # the 16 tables of notebooks 04 and 05
     extras: dict[str, pd.DataFrame]  # the values those notebooks only displayed (D26)
-    powerbi: dict[str, pd.DataFrame]  # the 18 tables of notebook 06
+    powerbi: dict[str, pd.DataFrame]  # the 18 tables of notebook 06 and those added after version 1.0 (D33)
 
 
 def analyse(cfg: Config, md: MarketData) -> Analysis:
@@ -576,7 +576,8 @@ def analyse(cfg: Config, md: MarketData) -> Analysis:
     model = run_model(cfg, md.returns_total, md.estr, md.hicp)
     risk_tables, risk_extras = run_risk(cfg, model, md.returns_total, md.fx, md.real_yield)
     tables = {**model.tables(), **risk_tables}
-    return Analysis(model, tables, {**model.extra_tables(), **risk_extras}, build_powerbi(cfg, model.tables(), risk_tables))
+    powerbi = {**build_powerbi(cfg, model.tables(), risk_tables), **build_added(risk_extras)}
+    return Analysis(model, tables, {**model.extra_tables(), **risk_extras}, powerbi)
 
 
 def _stage_analysis(analysis: Analysis, model_dir: Path, powerbi_dir: Path, run_info: dict) -> list[Staged]:
@@ -588,7 +589,7 @@ def _stage_analysis(analysis: Analysis, model_dir: Path, powerbi_dir: Path, run_
 
 
 def write_analysis(analysis: Analysis, model_dir: Path, powerbi_dir: Path, run_info: dict) -> dict[str, str]:
-    """data/processed/model/ (16 tables and the extras) and output/powerbi/ (18 tables), each replaced as a whole."""
+    """data/processed/model/ (16 tables and the extras) and output/powerbi/ (the 18 tables and those added, D33), each replaced as a whole."""
     return _swap(_stage_analysis(analysis, model_dir, powerbi_dir, run_info))
 
 

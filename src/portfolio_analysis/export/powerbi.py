@@ -1,10 +1,14 @@
 """The Power BI star schema (notebook 06 of version 1.0, moved unchanged).
 
-The 18 tables the report in powerbi/ reads from output/powerbi/. Every line of
-calculation is that of the notebook; what it held as constants comes from
-config/: the blocks from portfolio.yaml, the price symbols from instruments.csv
-(the notebook read data/reference/yahoo_symbols.csv) and the labels from the
-display section of analysis.yaml.
+The 18 tables of version 1.0 the report in powerbi/ reads from output/powerbi/.
+Every line of calculation is that of the notebook; what it held as constants
+comes from config/: the blocks from portfolio.yaml, the price symbols from
+instruments.csv (the notebook read data/reference/yahoo_symbols.csv) and the
+labels from the display section of analysis.yaml.
+
+Tables added after version 1.0 (ADDED_TABLES, D33) pass on values the risk stage
+already calculates, so that the report shows no number typed in by hand. They
+are not part of the frozen baseline and are tested against the risk stage.
 
 The input is the tables of the model and risk stages in the form notebooks 04
 and 05 stored them, so the export can be checked on the frozen baseline.
@@ -16,9 +20,11 @@ import pandas as pd
 from ..config import ECON_COLUMNS, Config, build_holdings
 from ..model.analysis import SERIES
 
-TABLES = ["dim_pie", "dim_holding", "holding_currency", "fact_returns", "dim_series", "dim_date", "fact_performance",
-          "fact_pie_performance", "fact_real_returns", "fact_correlation", "fact_rolling", "fact_var", "fact_var_backtest",
-          "fact_risk_contribution", "fact_stress", "fact_scenarios", "fact_factor_betas", "fact_taiwan"]
+V1_TABLES = ["dim_pie", "dim_holding", "holding_currency", "fact_returns", "dim_series", "dim_date", "fact_performance",
+             "fact_pie_performance", "fact_real_returns", "fact_correlation", "fact_rolling", "fact_var", "fact_var_backtest",
+             "fact_risk_contribution", "fact_stress", "fact_scenarios", "fact_factor_betas", "fact_taiwan"]
+ADDED_TABLES = ["fact_block_correlation"]
+TABLES = V1_TABLES + ADDED_TABLES
 
 METRIC_COLUMNS = ["ann_return", "ann_vol", "sharpe", "sortino", "max_drawdown", "beta", "tracking_error", "information_ratio"]
 
@@ -29,7 +35,7 @@ def long_table(df: pd.DataFrame, id_vars: list[str], var_name: str, value_name: 
 
 
 def build_powerbi(cfg: Config, model_tables: dict[str, pd.DataFrame], risk_tables: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
-    """The 18 Power BI tables from the six tables of the model stage and the ten of the risk stage."""
+    """The 18 Power BI tables of version 1.0 from the six tables of the model stage and the ten of the risk stage."""
     version = cfg.portfolio.latest
     display = cfg.analysis["display"]
     blocks = version.blocks
@@ -135,5 +141,21 @@ def build_powerbi(cfg: Config, model_tables: dict[str, pd.DataFrame], risk_table
         ["ticker", "pie", "weight_in_portfolio"], "variant", "shock",
     ).assign(contribution=lambda d: d["weight_in_portfolio"] * d["shock"])
 
-    assert list(exports) == TABLES
+    assert list(exports) == V1_TABLES
     return exports
+
+
+def build_added(risk_extras: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
+    """The tables added after version 1.0 (D33), from values the risk stage already calculates.
+
+    fact_block_correlation: the weekly correlation of block A with block B over
+    the full period and each sub-period, unchanged; the report draws the
+    full-period value as its reference line instead of a number typed in by hand.
+    """
+    block_correlation = risk_extras["block_correlation"]
+    assert list(block_correlation.columns) == ["period", "correlation"], "block_correlation has other columns than expected"
+    assert (block_correlation["period"] == "full period").sum() == 1, "block_correlation needs exactly one 'full period' row"
+    assert block_correlation["correlation"].between(-1, 1).all(), "a block correlation is empty or outside [-1, 1]"
+    added = {"fact_block_correlation": block_correlation.reset_index(drop=True)}
+    assert list(added) == ADDED_TABLES
+    return added

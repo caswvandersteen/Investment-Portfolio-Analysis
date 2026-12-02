@@ -9,7 +9,7 @@ model Model
 
 annotation __PBI_TimeIntelligenceEnabled = 0
 
-annotation PBI_QueryOrder = ["ExportFolder","dim_pie","dim_holding","dim_series","dim_date","holding_currency","fact_returns","fact_performance","_Measures","fact_risk_contribution","fact_scenarios","fact_taiwan","fact_stress","fact_var","fact_rolling","fact_var_backtest"]
+annotation PBI_QueryOrder = ["ExportFolder","dim_pie","dim_holding","dim_series","dim_date","holding_currency","fact_returns","fact_performance","_Measures","fact_risk_contribution","fact_scenarios","fact_taiwan","fact_stress","fact_var","fact_rolling","fact_var_backtest","fact_block_correlation"]
 
 annotation PBI_ProTooling = ["DevMode"]
 
@@ -28,6 +28,7 @@ ref table fact_stress
 ref table fact_var
 ref table fact_rolling
 ref table fact_var_backtest
+ref table fact_block_correlation
 
 ref cultureInfo nl-NL
 

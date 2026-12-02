@@ -67,6 +67,7 @@ a graphical interface.
 | D30 | The workbook's `Koersdata` and `Archief` sheets stop on 31 October 2026; the price list is a reference (`output/pricelist/<date>.xlsx`), not pasted into the workbook. It gives, per instrument in the order of `instruments.csv`, the Close of the listing the live valuation uses (pence in pounds), its date, the ECB rate and the price in EUR (step 5). This narrows D1. | Six rows of `Koersdata` follow another listing than the tool (NUCL, ASSA B, HBM, EPIN, AMEL, LYXI), and a column holds one currency per row; continuing them with the tool's prices would join series of different price levels. Only `Archief` used the prices, and the backtest and the live record now do its work. |
 | D31 | With `notebooks/v1/` removed (step 5), the tests that compare the configuration with the constants of the notebooks of version 1.0 read them from the frozen baseline (`baseline_20261129/notebooks/`, as run, without the cells the freeze added). The test of the instruments against `yahoo_symbols.csv` is removed with that file. | The baseline holds the same code (checked cell by cell); the migration of the symbols was proven in step 1, and the golden tests on the 18 Power BI tables cover them. |
 | D32 | SQLite is removed from the pipeline, the notebooks and `data/processed/`; one golden test still reads the frozen `portfolio.db` of the baseline, read-only, with Python's built-in `sqlite3` (step 5). | The baseline stays unchanged and no extra package is needed. |
+| D33 | The report shows no result typed in by hand: every number comes from the export. The export gets `fact_block_correlation` (the correlation of block A with block B, full period and per sub-period, as the risk stage calculates it), and the reference line and subtitle of the rolling-correlation chart read it through a measure (step 5). Tables added after version 1.0 are listed apart from the 18 of the baseline and tested against the risk stage. This narrows D26. | The report had 0.62 typed in, where the data give 0.629 (0.630 in the baseline); a number typed in goes stale without notice when the portfolio changes. The 18 tables of version 1.0 stay exactly equal to the baseline. |
 
 ## 3. Input
 
@@ -247,8 +248,9 @@ tests/                     unit, golden and end-to-end tests
    Stages 3 and 4 write to `data/processed/model/`: the 16 tables of notebooks
    04 and 05 in the form they stored them, and the values they only displayed
    (D26).
-5. Export → `output/powerbi/*.parquet` (same schema as version 1.0). The
-   price list is a separate command (section 5).
+5. Export → `output/powerbi/*.parquet`: the 18 tables of version 1.0 (same
+   schema) and the tables added after it (D33). The price list is a separate
+   command (section 5).
 
 `portfolio run` computes stages 3 to 5 in memory and writes market/, model/
 and output/powerbi/ only when no stage fails; each folder is replaced as a
@@ -384,9 +386,10 @@ results. Known changes, all keeping results identical:
   2022 check of predicted against actual factor moves, the Taiwan totals per
   block and for the portfolio (including the USD move), and the real returns
   per sub-period. In step 4b they become extra outputs for the new notebooks,
-  not exported to Power BI (D26). The check of predicted against actual factor
-  moves is made for every stress window; notebook 05 showed it for the rate
-  shock of 2022 only, and that row is unchanged. A column with the result over
+  not exported to Power BI (D26); since step 5 the block correlation is (D33).
+  The check of predicted against actual factor moves is made for every stress
+  window; notebook 05 showed it for the rate shock of 2022 only, and that row
+  is unchanged. A column with the result over
   the same weeks as the prediction is added (D29).
 - Notebook 06 read the price symbols from `data/reference/yahoo_symbols.csv`;
   the export reads them from `instruments.csv` (equal, as the golden test shows).
@@ -460,7 +463,8 @@ when reported numbers are affected → Cas approves → commit by file name.
    one-off scripts `migrate_workbook.py` and `freeze_baseline.py` (both in the
    Git history up to commit eef885b), the reading of the workbook
    (`workbook.py` and its layout in `config.py`) and the modules that only
-   re-exported moved functions for the old notebooks.
+   re-exported moved functions for the old notebooks. With D33, the block
+   correlation of the report comes from the export instead of a number typed in.
 
 Later, each with its own design step: other asset classes (gold first), live
 pages in Power BI, a monitor for the thesis signals, the Trading 212 API with a

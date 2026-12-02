@@ -3,7 +3,9 @@
 Golden tests: the export of notebook 06 gives the 18 Power BI tables of the
 frozen baseline exactly, both from the baseline's own model and risk tables and
 end to end from its raw downloads (market, model, risk and export in one go).
-They fail, never skip, when the private baseline is missing.
+They fail, never skip, when the private baseline is missing. The tables added
+after version 1.0 (D33) are not in the baseline; they are tested against the
+risk stage they come from.
 """
 
 import json
@@ -13,7 +15,7 @@ import pytest
 
 from portfolio_analysis import pipeline
 from portfolio_analysis.cli import main
-from portfolio_analysis.export.powerbi import TABLES, build_powerbi
+from portfolio_analysis.export.powerbi import ADDED_TABLES, TABLES, V1_TABLES, build_added, build_powerbi
 from portfolio_analysis.model.risk_stage import EXTRA_TABLES
 from portfolio_analysis.model.risk_stage import TABLES as RISK_TABLES
 from test_market import (NOW, BASELINE, BASELINE_AS_OF, REFERENCE_DIR, baseline_reference, cfg, config_without_live,  # noqa: F401  (fixtures)
@@ -33,7 +35,7 @@ def analysis(cfg, baseline_reference):
 
 # ---------------------------------------------------------------------------- golden tests
 
-@pytest.mark.parametrize("name", TABLES)
+@pytest.mark.parametrize("name", V1_TABLES)
 def test_export_of_the_baseline_tables_equals_notebook_06(cfg, name):
     model_tables = {n: baseline_table("processed", n) for n in NB04_TABLES}
     risk_tables = {n: baseline_table("processed", n) for n in RISK_TABLES}
@@ -41,13 +43,51 @@ def test_export_of_the_baseline_tables_equals_notebook_06(cfg, name):
     pd.testing.assert_frame_equal(ours, baseline_table("powerbi", name), check_exact=True)
 
 
-@pytest.mark.parametrize("name", TABLES)
+@pytest.mark.parametrize("name", V1_TABLES)
 def test_end_to_end_from_the_raw_downloads_equals_the_baseline(analysis, name):
     pd.testing.assert_frame_equal(analysis.powerbi[name], baseline_table("powerbi", name), check_exact=True)
 
 
 def test_every_power_bi_table_of_the_baseline_is_made():
-    assert {p.stem for p in (BASELINE / "powerbi").glob("*.parquet")} == set(TABLES)
+    assert {p.stem for p in (BASELINE / "powerbi").glob("*.parquet")} == set(V1_TABLES)
+    assert not set(ADDED_TABLES) & set(V1_TABLES)
+
+
+# ---------------------------------------------------------------------------- tables added after version 1.0 (D33)
+
+def test_block_correlation_is_the_risk_stage_value_unchanged(analysis):
+    exported = analysis.powerbi["fact_block_correlation"]
+    pd.testing.assert_frame_equal(exported, analysis.extras["block_correlation"], check_exact=True)
+    full = exported.loc[exported["period"] == "full period", "correlation"]
+    assert len(full) == 1 and round(full.iloc[0], 3) == 0.630  # the baseline value in docs/baseline_differences.md
+
+
+def test_block_correlation_is_that_of_the_weekly_blocks_the_chart_draws(cfg, analysis):
+    # Recomputed here from the pie returns and the target weights: the reference line and the rolling
+    # 52-week line of the chart must come from the same weekly returns of block A and block B
+    pies = analysis.model.pie_returns.dropna()
+    weights = analysis.model.holdings.groupby("pie")["weight_in_portfolio"].sum()
+    blocks = pd.DataFrame({b: pies[p].mul(weights[p]).sum(axis=1) / weights[p].sum() for b, p in cfg.portfolio.latest.blocks.items()})
+    weekly = ((1 + blocks).resample("W-FRI").prod(min_count=1) - 1).dropna()
+    exported = analysis.powerbi["fact_block_correlation"].set_index("period")["correlation"]
+    assert exported["full period"] == pytest.approx(weekly["A"].corr(weekly["B"]), abs=1e-12)
+    rolling = analysis.powerbi["fact_rolling"].query("series == 'corr A-B (52w)'").set_index("date")["value"]
+    ours = weekly["A"].rolling(52).corr(weekly["B"]).dropna()
+    assert len(rolling) == len(ours) and (rolling.index == ours.index).all()
+    assert (rolling - ours).abs().max() < 1e-12
+
+
+@pytest.mark.parametrize("change, message", [
+    (lambda d: d[d["period"] != "full period"], "exactly one 'full period' row"),
+    (lambda d: pd.concat([d, d.head(1)], ignore_index=True), "exactly one 'full period' row"),
+    (lambda d: d.assign(correlation=float("nan")), "empty or outside"),
+    (lambda d: d.rename(columns={"correlation": "value"}), "other columns"),
+])
+def test_block_correlation_that_cannot_be_drawn_stops_the_export(change, message):
+    good = pd.DataFrame({"period": ["full period", "2019-2021"], "correlation": [0.63, 0.7]})
+    assert list(build_added({"block_correlation": good})) == ADDED_TABLES
+    with pytest.raises(AssertionError, match=message):
+        build_added({"block_correlation": change(good)})
 
 
 # ---------------------------------------------------------------------------- writing
@@ -60,8 +100,10 @@ def test_written_tables_read_back_equal(analysis, tmp_path):
     assert len(outputs) == len(names) + len(TABLES) + 1
     for name in NB04_TABLES + RISK_TABLES:  # the form notebooks 04 and 05 wrote, so the new notebooks read what the old ones did
         pd.testing.assert_frame_equal(pd.read_parquet(tmp_path / "model" / f"{name}.parquet"), baseline_table("processed", name), check_exact=True)
-    for name in TABLES:
+    for name in V1_TABLES:
         pd.testing.assert_frame_equal(pd.read_parquet(tmp_path / "powerbi" / f"{name}.parquet"), baseline_table("powerbi", name), check_exact=True)
+    for name in ADDED_TABLES:
+        pd.testing.assert_frame_equal(pd.read_parquet(tmp_path / "powerbi" / f"{name}.parquet"), analysis.powerbi[name], check_exact=True)
     assert json.loads((tmp_path / "model" / "run.json").read_text(encoding="utf-8"))["hicp_last"] == "2025-12"
 
 
@@ -111,7 +153,7 @@ def test_cli_run_writes_everything(run_args, tmp_path, capsys):
     code = main(run_args + ["--reference-dir", str(reference_without_live(REFERENCE_DIR, tmp_path / "ref_current"))])
     out = capsys.readouterr().out
     assert code == 0, out
-    assert "Result: OK, 1 warning. Written: market data to" in out and "18 Power BI tables" in out
+    assert "Result: OK, 1 warning. Written: market data to" in out and f"{len(TABLES)} Power BI tables" in out
     assert "Portfolio (monthly rebalanced):" in out and "Real returns up to 2025-12" in out
     assert len(list((tmp_path / "processed" / "market").glob("*.parquet"))) == len(pipeline.MARKET_FILES)
     assert len(list((tmp_path / "processed" / "model").glob("*.parquet"))) == len(NB04_TABLES) + len(RISK_TABLES) + 1 + len(EXTRA_TABLES)
