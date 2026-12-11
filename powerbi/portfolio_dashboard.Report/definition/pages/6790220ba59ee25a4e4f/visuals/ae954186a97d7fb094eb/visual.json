@@ -1,5 +1,5 @@
 {
-  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainer/2.14.0/schema.json",
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainer/2.15.0/schema.json",
   "name": "ae954186a97d7fb094eb",
   "position": {
     "x": 0,
@@ -150,14 +150,19 @@
             "displayName": {
               "expr": {
                 "Literal": {
-                  "Value": "'Full period (0.62)'"
+                  "Value": "'Full period'"
                 }
               }
             },
             "value": {
               "expr": {
-                "Literal": {
-                  "Value": "0.62D"
+                "Measure": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "_Measures"
+                    }
+                  },
+                  "Property": "Block Correlation (Full Period)"
                 }
               }
             },
@@ -214,8 +219,13 @@
             },
             "text": {
               "expr": {
-                "Literal": {
-                  "Value": "'Dashed line: full-period correlation (0.62)'"
+                "Measure": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "_Measures"
+                    }
+                  },
+                  "Property": "Block Correlation Subtitle"
                 }
               }
             }
