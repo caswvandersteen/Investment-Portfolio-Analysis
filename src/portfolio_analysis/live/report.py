@@ -33,8 +33,11 @@ class PieLine:
     high: float
     benchmark: str
     benchmark_month: float
-    pie_month: float | None  # rules v1.2, from 31 December 2026; None before that
     reconciliation: float
+    # Rules v1.2, from 31 December 2026 (None before that): the return of the pie's positions and of its
+    # benchmark for the month, year to date and since rules.PIE_INCEPTION (section 5, D34)
+    pie_returns: Returns | None = None
+    benchmark_returns: Returns | None = None
 
 
 @dataclass
@@ -54,6 +57,7 @@ class ReportData:
     reconciliation_cash: float
     first_measurement: bool
     recorded_at: str  # HH:MM, Amsterdam time
+    pie_months: int = 0  # months of pie returns since rules.PIE_INCEPTION
     reconciliation_notes: list[str] = field(default_factory=list)
     corrections: list[str] = field(default_factory=list)  # live_corrections.csv rows for this measurement date
     limitations: list[str] = field(default_factory=list)
@@ -126,20 +130,10 @@ def build(data: ReportData) -> str:
     if data.months_live < rules.MONTHS_BEFORE_RISK:
         lines.append(f"Risk measures (volatility, drawdown) follow once {rules.MONTHS_BEFORE_RISK} months of live data are available.")
 
-    lines += ["", "## Pies", "",
-              "| Pie | Block | Target weight | Weight | Deviation | Band | In band | Benchmark | Benchmark, month | Pie, month |",
-              "|---|---|---:|---:|---:|---|---|---|---:|---:|"]
-    for p in data.pies:
-        pie_month = pct(p.pie_month) if p.pie_month is not None else "–"
-        lines.append(f"| {p.pie} | {p.block} | {pct(p.target, False, 1)} | {pct(p.weight, False, 1)} | {pp(p.weight - p.target, 1)} | "
-                     f"{pct(p.low, False, 1)} to {pct(p.high, False, 1)} | {'yes' if p.low <= p.weight <= p.high else '**no**'} | "
-                     f"{p.benchmark} | {pct(p.benchmark_month)} | {pie_month} |")
-    lo, hi = data.block_a_range
-    lines += ["", f"Block A: {pct(data.block_a, False, 1)} of the portfolio (range {pct(lo, False, 0)} to {pct(hi, False, 0)}: "
-                  f"{'inside' if lo <= data.block_a <= hi else '**outside**'})."]
-    if any(p.pie_month is None for p in data.pies):
-        lines.append(f"The return of each pie (its positions, compared with its benchmark) is defined in rules v1.2 and reported "
-                     f"from the measurement date of {rules.PIE_RETURN_FROM.isoformat()}; rules v{data.rules_version} did not define it.")
+    with_returns = [p.pie_returns is not None and p.benchmark_returns is not None for p in data.pies]
+    if any(with_returns) and not all(with_returns):
+        raise ValueError("pie returns are given for some pies only")
+    lines += _pies(data) if all(with_returns) else _pies_before_rules_1_2(data)
 
     lines += ["", "## Reconciliation with the Trading 212 app", "",
               f"App values recorded at {data.recorded_at} Amsterdam time. Difference = reconstructed / recorded - 1.", "",
@@ -164,3 +158,51 @@ def build(data: ReportData) -> str:
         lines += ["", "## Data", "", *[f"- {x}" for x in data.data_sources]]
     lines += ["", "The backtest (from 2019) and this live record are never chained into one series (rules section 7).", ""]
     return "\n".join(lines)
+
+
+def _block_a(data: ReportData) -> list[str]:
+    lo, hi = data.block_a_range
+    return ["", f"Block A: {pct(data.block_a, False, 1)} of the portfolio (range {pct(lo, False, 0)} to {pct(hi, False, 0)}: "
+                f"{'inside' if lo <= data.block_a <= hi else '**outside**'})."]
+
+
+def _weight_cells(p: PieLine) -> str:
+    return (f"| {p.pie} | {p.block} | {pct(p.target, False, 1)} | {pct(p.weight, False, 1)} | {pp(p.weight - p.target, 1)} | "
+            f"{pct(p.low, False, 1)} to {pct(p.high, False, 1)} | {'yes' if p.low <= p.weight <= p.high else '**no**'} |")
+
+
+def _pies_before_rules_1_2(data: ReportData) -> list[str]:
+    """Measurement dates before 31 December 2026: the layout of the report of November 2026, unchanged."""
+    lines = ["", "## Pies", "",
+             "| Pie | Block | Target weight | Weight | Deviation | Band | In band | Benchmark | Benchmark, month | Pie, month |",
+             "|---|---|---:|---:|---:|---|---|---|---:|---:|"]
+    lines += [f"{_weight_cells(p)} {p.benchmark} | {pct(p.benchmark_month)} | – |" for p in data.pies]
+    lines += _block_a(data)
+    lines.append(f"The return of each pie (its positions, compared with its benchmark) is defined in rules v1.2 and reported "
+                 f"from the measurement date of {rules.PIE_RETURN_FROM.isoformat()}; rules v{data.rules_version} did not define it.")
+    return lines
+
+
+def _pies(data: ReportData) -> list[str]:
+    """From 31 December 2026 (rules v1.2): weights and bands, then the returns of each pie and its benchmark (D34)."""
+    since = rules.PIE_INCEPTION.isoformat()
+    lines = ["", "## Pies", "",
+             "| Pie | Block | Target weight | Weight | Deviation | Band | In band |",
+             "|---|---|---:|---:|---:|---|---|"]
+    lines += [_weight_cells(p) for p in data.pies]
+    lines += _block_a(data)
+    lines += ["", "### Pie returns", "",
+              f"| Pie | Benchmark | Pie, month | Benchmark, month | Pie, year to date | Benchmark, year to date | "
+              f"Pie, since {since} | Benchmark, since {since} | Pie minus benchmark, since {since} |",
+              "|---|---|---:|---:|---:|---:|---:|---:|---:|"]
+    for p in data.pies:
+        r, b = p.pie_returns, p.benchmark_returns
+        lines.append(f"| {p.pie} | {p.benchmark} | {pct(r.month)} | {pct(b.month)} | {pct(r.ytd)} | {pct(b.ytd)} | "
+                     f"{pct(r.since_inception)} | {pct(b.since_inception)} | {pp(r.since_inception - b.since_inception)} |")
+    lines += ["", f"The return of a pie is that of its positions, without the cash inside the pie, compared with its look-through "
+                  f"benchmark rebalanced monthly (rules section 4.1, version 1.2). Version 1.2 applies from December 2026, so the "
+                  f"pie returns start on {since}, a month after the portfolio; year to date also starts there in 2026. "
+                  f"Differences are in percentage points."]
+    if data.pie_months < rules.MONTHS_BEFORE_ANNUALISED:
+        lines.append(f"No annualised pie returns until they cover {rules.MONTHS_BEFORE_ANNUALISED} months (rules section 5).")
+    return lines

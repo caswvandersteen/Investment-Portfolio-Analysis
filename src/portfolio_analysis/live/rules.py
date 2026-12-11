@@ -34,6 +34,9 @@ MONTHS_BEFORE_RISK = 6
 
 # Section 4.1, version 1.2: the return of a pie (its positions) is compared with its benchmark from this measurement date
 PIE_RETURN_FROM = dt.date(2026, 12, 31)
+# Its first month starts at the close of this date; under section 8 version 1.2 does not apply to November 2026,
+# so "since inception" (section 5) for a pie starts here, a month after the portfolio (D34)
+PIE_INCEPTION = dt.date(2026, 11, 30)
 
 # The download must have been made after the close of the measurement date, or a later day; Yahoo shows the
 # running price as the day's close during trading. The start of the recording window is used as that moment.

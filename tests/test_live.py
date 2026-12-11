@@ -29,7 +29,7 @@ import pandas as pd
 import pytest
 import yaml
 
-from portfolio_analysis.config import load_config
+from portfolio_analysis.config import Config, load_config
 from portfolio_analysis.live import compare, measure, report, rules
 from portfolio_analysis.live.broker import read_exports
 from portfolio_analysis.live.inputs import LiveInputError, read_pie_values, read_snapshot
@@ -173,7 +173,7 @@ def test_weights_and_reconciliation(setup):
     assert data.block_a == pytest.approx(p1.weight)
     assert data.reconciliation_total == pytest.approx(0.0, abs=1e-12)
     assert p1.reconciliation == pytest.approx(0.0, abs=1e-12) and data.reconciliation_cash == pytest.approx(0.0, abs=1e-12)
-    assert p1.pie_month is None  # rules v1.1: the pie return starts on 31 December 2026
+    assert p1.pie_returns is None and p1.benchmark_returns is None  # rules v1.1: the pie return starts on 31 December 2026
 
 
 def test_reconciliation_breach_stops_the_report_until_a_note_explains_it(setup, tmp_path):
@@ -201,6 +201,160 @@ def test_pie_position_return_of_rules_1_2(setup):
     expected = (952.40 / 952.50) * (1192.50 / 1112.50) * (1194.50 / 1192.50) * (1192.40 / 1192.50) - 1
     assert measure.chain(daily["P1"].dropna(), rules.INCEPTION, DATE) == pytest.approx(expected, abs=1e-12)
     assert measure.chain(daily["P2"].dropna(), rules.INCEPTION, DATE) == pytest.approx(0.0, abs=1e-12)
+
+
+# ---------------------------------------------------------------------------- pie returns over three periods (D34)
+#
+# The portfolio of November, held without trades up to 31 January 2027. MSFT rises from 110 to 120 USD on
+# 10 December (88 -> 96 EUR) and IUSS from 10 to 11 EUR on 11 January. P1 positions: 1130 on 30 November,
+# 1210 from 10 December; P2: 1000, and 1100 from 11 January. A dividend of 2.42 on MSFT on 20 January lands
+# in the cash of P1 (4.35 -> 6.77) and counts in the return of P1's positions: 2.42 / 1210 = +0.2%.
+# Benchmarks: IWDA (P1) +2% on 15 December and -1% on 15 January; EIMI (P2) +3% and +5% on the same days.
+
+DEC, JAN = dt.date(2026, 12, 31), dt.date(2027, 1, 31)
+P1_DEC, P1_JAN = 1210 / 1130 - 1, 2.42 / 1210
+P1_SINCE = (1 + P1_DEC) * (1 + P1_JAN) - 1
+JAN_DIVIDEND = f"Dividend (Dividend),2027-01-20 13:00:00,{MSFT},MSFT,Microsoft,,10,0.3025,USD,1.25,,,2.42,EUR,,,,"
+
+
+def market_to_january() -> measure.Market:
+    days = pd.bdate_range("2026-10-01", "2027-01-29")
+    close = pd.DataFrame({"MSFT": 100.0, "RIO.L": 5000.0, "IUSS.DE": 10.0, "IKSA.L": 12.0}, index=days)
+    close.loc["2026-11-10":, "MSFT"] = 110.0
+    close.loc["2026-12-10":, "MSFT"] = 120.0
+    close.loc["2027-01-11":, "IUSS.DE"] = 11.0
+    fx = pd.DataFrame({"USD": 1.25, "GBP": 0.80}, index=days)
+    returns = pd.DataFrame(0.0, index=days, columns=["MSFT", "RIO", "IUSS", "IWDA", "CMOD", "EIMI"])
+    returns.loc["2026-11-02":"2026-11-30", "IWDA"] = 0.001
+    returns.loc["2026-11-02", "CMOD"] = -0.002
+    returns.loc["2026-11-10", "MSFT"] = 0.10
+    returns.loc["2026-12-10", "MSFT"] = 120 / 110 - 1
+    returns.loc["2027-01-11", "IUSS"] = 0.10
+    returns.loc["2026-12-15", ["IWDA", "EIMI"]] = [0.02, 0.03]
+    returns.loc["2027-01-15", ["IWDA", "EIMI"]] = [-0.01, 0.05]
+    return measure.Market(close=close, fx=fx, returns_total=returns, downloaded_at=pd.Timestamp("2027-01-31 23:30", tz=rules.TIMEZONE),
+                          raw_folder="20270131-2330")
+
+
+def live_to_january(folder: Path) -> Path:
+    write_live(folder, rows=ROWS + [JAN_DIVIDEND], export_name="from_2026-10-25_to_2027-01-31_X.csv")
+    pv = []
+    for date, p1, cash, p2 in [("2026-11-30", 1134.35, 4.35, 1000.0), ("2026-12-31", 1214.35, 4.35, 1000.0),
+                               ("2027-01-31", 1216.77, 6.77, 1100.0)]:
+        pv += [{"date": date, "item": "P1", "value_eur": p1, "cash_eur": cash, "recorded_at": "22:43"},
+               {"date": date, "item": "P2", "value_eur": p2, "cash_eur": 0.0, "recorded_at": "22:43"},
+               {"date": date, "item": rules.CASH_OUTSIDE, "value_eur": 1400.0, "cash_eur": None, "recorded_at": "22:43"},
+               {"date": date, "item": rules.TOTAL, "value_eur": p1 + p2 + 1400.0, "cash_eur": None, "recorded_at": "22:43"}]
+    pd.DataFrame(pv).to_excel(folder / "pie_values.xlsx", index=False)
+    return folder
+
+
+def measured_on(setup, tmp_path, date, config=None):
+    cfg, _, reference = setup
+    return run_live(config or cfg, date, live_to_january(tmp_path / "live_jan"), market_to_january(), reference)
+
+
+def returns_of(line) -> tuple:
+    """(month, year to date, since inception) of the pie, then of its benchmark."""
+    return tuple(x for r in (line.pie_returns, line.benchmark_returns) for x in (r.month, r.ytd, r.since_inception))
+
+
+def test_pie_returns_on_31_december_are_the_month_in_all_three_periods(setup, tmp_path):
+    result = measured_on(setup, tmp_path, DEC)
+    assert not result.errors, result.errors
+    data = result.report_data
+    p1, p2 = data.pies
+    assert data.rules_version == "1.2" and data.pie_months == 1
+    assert returns_of(p1) == pytest.approx((P1_DEC,) * 3 + (0.02,) * 3, abs=1e-12)
+    assert returns_of(p2) == pytest.approx((0.0,) * 3 + (0.03,) * 3, abs=1e-12)
+    text = report.build(data)
+    assert "### Pie returns" in text and "| Pie, since 2026-11-30 | Benchmark, since 2026-11-30 |" in text
+    assert "| Benchmark, month | Pie, month |" not in text  # the layout of November is not used any more
+    assert f"| P1 | IWDA | {P1_DEC:+.2%} | +2.00% |" in text and "No annualised pie returns until they cover 12 months" in text
+
+
+def test_pie_returns_on_31_january_chain_the_months(setup, tmp_path):
+    result = measured_on(setup, tmp_path, JAN)
+    assert not result.errors, result.errors
+    p1, p2 = result.report_data.pies
+    assert result.report_data.pie_months == 2
+    # month = January; year to date = January (2027); since 30 November = December and January
+    assert returns_of(p1) == pytest.approx((P1_JAN, P1_JAN, P1_SINCE, -0.01, -0.01, 1.02 * 0.99 - 1), abs=1e-12)
+    assert returns_of(p2) == pytest.approx((0.10, 0.10, 0.10, 0.05, 0.05, 1.03 * 1.05 - 1), abs=1e-12)
+    text = report.build(result.report_data)
+    assert f"| P1 | IWDA | +0.20% | -1.00% | +0.20% | -1.00% | {P1_SINCE:+.2%} | {1.02 * 0.99 - 1:+.2%} | " \
+           f"{(P1_SINCE - (1.02 * 0.99 - 1)) * 100:+.2f} pp |" in text
+    monthly = result.pie_monthly.set_index(["pie", "end"])
+    assert len(monthly) == 4 and monthly.loc[("P2", JAN), "pie_return"] == pytest.approx(0.10, abs=1e-12)
+    assert monthly.loc[("P1", DEC), "benchmark_return"] == pytest.approx(0.02, abs=1e-12)
+
+
+def test_private_results_hold_the_pie_months(setup, tmp_path):
+    from portfolio_analysis.live.run import write_private
+    hashes = write_private(measured_on(setup, tmp_path, JAN), tmp_path / "out")
+    assert "pie_monthly.parquet" in hashes
+    assert "pie_monthly.parquet" not in write_private(measured(setup), tmp_path / "out_nov")  # no pie returns before v1.2
+
+
+def test_report_of_november_keeps_its_layout(setup):
+    text = report.build(measured(setup).report_data)
+    assert "| Pie | Block | Target weight | Weight | Deviation | Band | In band | Benchmark | Benchmark, month | Pie, month |" in text
+    assert "### Pie returns" not in text and "rules v1.1 did not define it" in text
+
+
+def config_with_version_2(folder: Path, pies: dict, valid_from: dt.date = dt.date(2027, 1, 15)) -> Path:
+    path = folder / "portfolio.yaml"
+    portfolio = yaml.safe_load(path.read_text(encoding="utf-8"))
+    v2 = {**portfolio["versions"][0], "version": 2, "valid_from": valid_from, "reason": "test", "pies": pies}
+    portfolio["versions"].append(v2)
+    path.write_text(yaml.safe_dump(portfolio, sort_keys=False), encoding="utf-8")
+    return folder
+
+
+def test_a_pie_that_changes_its_holdings_stops_the_pie_returns(setup, tmp_path):
+    folder = config_with_version_2(write_config(tmp_path / "config2"), {
+        "P1": {"target_weight": 0.6, "benchmark": {"IWDA": 1.0}, "holdings": {"MSFT": 1.0}},
+        "P2": {"target_weight": 0.4, "benchmark": {"EIMI": 1.0}, "holdings": {"IUSS": 0.5, "RIO": 0.5}}})
+    result = measured_on(setup, tmp_path, JAN, load_config(folder))
+    assert any("differ in the holdings or benchmark of a pie" in f.message for f in result.errors)
+
+
+def test_a_change_of_target_weights_only_keeps_the_pie_returns(setup, tmp_path):
+    folder = config_with_version_2(write_config(tmp_path / "config2"), {
+        "P1": {"target_weight": 0.55, "benchmark": {"IWDA": 1.0}, "holdings": {"MSFT": 0.4, "RIO": 0.6}},
+        "P2": {"target_weight": 0.45, "benchmark": {"EIMI": 1.0}, "holdings": {"IUSS": 1.0}}})
+    result = measured_on(setup, tmp_path, JAN, load_config(folder))
+    assert not any("differ in the holdings or benchmark" in f.message for f in result.errors), result.errors
+    assert returns_of(result.report_data.pies[0])[:3] == pytest.approx((P1_JAN, P1_JAN, P1_SINCE), abs=1e-12)
+
+
+def config_with_v2_on(tmp_path, valid_from: dt.date, p1: dict) -> Config:
+    folder = config_with_version_2(write_config(tmp_path / "config2"), {
+        "P1": {"target_weight": 0.6, "benchmark": {"IWDA": 1.0}, "holdings": {"MSFT": 0.5, "RIO": 0.5}, **p1},
+        "P2": {"target_weight": 0.4, "benchmark": {"EIMI": 1.0}, "holdings": {"IUSS": 1.0}}}, valid_from)
+    return load_config(folder)
+
+
+def test_a_change_of_benchmark_only_stops_the_pie_returns(setup, tmp_path):
+    result = measured_on(setup, tmp_path, JAN, config_with_v2_on(tmp_path, dt.date(2027, 1, 15), {"benchmark": {"IWDA": 0.5, "EIMI": 0.5}}))
+    assert any("differ in the holdings or benchmark of a pie" in f.message for f in result.errors)
+
+
+@pytest.mark.parametrize("valid_from", [dt.date(2026, 11, 30), JAN], ids=["at the start of the pie record", "on the measurement date"])
+def test_a_version_outside_the_pie_record_does_not_stop_it(setup, tmp_path, valid_from):
+    # From 30 November the new holdings apply to the whole pie record; from 31 January they apply after its close,
+    # so January's return is still that of the pies as held (MSFT and RIO in P1)
+    result = measured_on(setup, tmp_path, JAN, config_with_v2_on(tmp_path, valid_from, {"holdings": {"MSFT": 1.0}}))
+    assert not any("differ in the holdings" in f.message or "other pies" in f.message for f in result.errors), result.errors
+    if valid_from == JAN:
+        assert returns_of(result.report_data.pies[0])[:3] == pytest.approx((P1_JAN, P1_JAN, P1_SINCE), abs=1e-12)
+
+
+def test_a_report_with_returns_for_some_pies_only_is_refused(setup, tmp_path):
+    data = measured_on(setup, tmp_path, DEC).report_data
+    data = dataclasses.replace(data, pies=[data.pies[0], dataclasses.replace(data.pies[1], pie_returns=None)])
+    with pytest.raises(ValueError, match="some pies only"):
+        report.build(data)
 
 
 # ---------------------------------------------------------------------------- inputs that stop the measurement
@@ -476,3 +630,15 @@ def test_report_refuses_text_with_an_amount(setup, text):
     data = measured(setup).report_data
     with pytest.raises(ValueError, match="looks like it contains an amount"):
         report.build(dataclasses.replace(data, corrections=[text]))
+
+
+def test_a_pie_without_positions_on_a_day_stops_the_pie_returns(setup, tmp_path, monkeypatch):
+    real = measure.pie_position_returns
+
+    def with_a_gap(valuation, ledger, pie_of):
+        daily = real(valuation, ledger, pie_of)
+        daily.loc["2027-01-05", "P2"] = np.nan  # as when P2 held nothing on 4 January
+        return daily
+    monkeypatch.setattr(measure, "pie_position_returns", with_a_gap)
+    result = measured_on(setup, tmp_path, JAN)
+    assert any("P2: the return of its positions is undefined on 2027-01-05" in f.message for f in result.errors)

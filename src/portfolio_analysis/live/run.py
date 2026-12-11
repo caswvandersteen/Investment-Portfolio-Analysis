@@ -30,6 +30,7 @@ class LiveResult:
     valuation: measure.Valuation | None = None
     daily_returns: pd.Series | None = None
     monthly: pd.DataFrame | None = None
+    pie_monthly: pd.DataFrame | None = None  # from rules v1.2: per pie and month, the return of its positions and of its benchmark
     reconciliation: list = field(default_factory=list)
     report_data: report.ReportData | None = None
     ledger: measure.Ledger | None = None
@@ -148,6 +149,31 @@ def run_live(cfg: Config, date: dt.date, live_dir: Path, market: measure.Market,
     return result
 
 
+def _held_version(cfg: Config, date: dt.date):
+    """The portfolio version the pies were held under from rules.PIE_INCEPTION up to `date`.
+
+    A version applies after the close of its valid_from, so the days up to
+    `date` fall under the versions valid from PIE_INCEPTION up to the day
+    before `date`; a version that starts on `date` itself is not among them.
+    A pie's return since inception chains the months of one set of positions
+    against one benchmark; across a change of either it is not defined yet, so
+    the report stops until Cas decides how to report it (D34). Target weights
+    may change: they do not enter the return of a pie's positions.
+    """
+    def pies(v):
+        return {name: (sorted(p.holdings), sorted(p.benchmark.items())) for name, p in v.pies.items()}
+    held = cfg.portfolio.version_on(date - dt.timedelta(days=1))
+    in_record = [cfg.portfolio.version_on(rules.PIE_INCEPTION)]
+    in_record += [v for v in cfg.portfolio.versions if rules.PIE_INCEPTION < v.valid_from < date]
+    for v in in_record:
+        if pies(v) != pies(held):
+            raise measure.MeasureError(
+                f"portfolio versions {v.version} and {held.version} differ in the holdings or benchmark of a pie within the "
+                f"pie returns since {rules.PIE_INCEPTION}; a pie return across that change is not defined yet (D34), so "
+                "decide how to report it before this measurement")
+    return held
+
+
 def _measure(cfg, date, ledger, valuation, daily, market, recorded, reference_dir, max_stale, out, result) -> None:
     periods = compare.months(rules.INCEPTION, date)
     twr = {p: measure.chain(daily, *p) for p in periods}
@@ -182,11 +208,30 @@ def _measure(cfg, date, ledger, valuation, daily, market, recorded, reference_di
         out.error("Reconciliation", "on the first measurement date the cash must agree by construction; it does not (a bug)")
 
     version = cfg.portfolio.version_on(date)  # the same version as the recorded values, weights and reconciliation
-    pie_of = {h: p.name for p in version.pies.values() for h in p.holdings}
-    pie_month = {}
-    if date >= rules.PIE_RETURN_FROM:
+    pie_periods = [p for p in periods if p[1] >= rules.PIE_RETURN_FROM]  # rules v1.2, section 4.1
+    pie_three = {}
+    if pie_periods:
+        assert pie_periods[0][0] == rules.PIE_INCEPTION, f"the pie returns must start on {rules.PIE_INCEPTION}"
+        held = _held_version(cfg, date)  # the returns are those of the pies as held, not of a version starting on `date`
+        if set(held.pies) != set(version.pies):
+            raise measure.MeasureError(f"portfolio version {version.version}, valid from {date}, has other pies than version "
+                                       f"{held.version} the returns were earned under; decide how to report them (D34)")
+        pie_of = {h: p.name for p in held.pies.values() for h in p.holdings}
         pie_daily = measure.pie_position_returns(valuation, ledger, pie_of)
-        pie_month = {pie: measure.chain(pie_daily[pie].dropna(), *month) for pie in pie_daily.columns}
+        pie_rows = []
+        for pie in pie_daily.columns:
+            series = pie_daily[pie]
+            undefined = series[(series.index > pd.Timestamp(rules.PIE_INCEPTION)) & series.isna()]
+            if not undefined.empty:
+                raise measure.MeasureError(f"{pie}: the return of its positions is undefined on {undefined.index[0].date()} "
+                                           "(no positions the day before); rules section 4.1 does not cover a pie without "
+                                           "positions, so decide how to report it (D34)")
+            own = {p: measure.chain(series, *p) for p in pie_periods}
+            theirs = {p: compare.basket_return(market.returns_total, held.pies[pie].benchmark, *p, f"benchmark of {pie}")
+                      for p in pie_periods}
+            pie_three[pie] = (three(own), three(theirs))
+            pie_rows += [{"start": p[0], "end": p[1], "pie": pie, "pie_return": own[p], "benchmark_return": theirs[p]} for p in pie_periods]
+        result.pie_monthly = pd.DataFrame(pie_rows)
     labels = cfg.analysis["display"]["pie_benchmark_labels"]
     lines = []
     for w in weights:
@@ -195,7 +240,8 @@ def _measure(cfg, date, ledger, valuation, daily, market, recorded, reference_di
             pie=w.pie, block=w.block, target=w.target, weight=w.weight, low=w.low, high=w.high,
             benchmark=labels.get(w.pie, ", ".join(bench)),
             benchmark_month=compare.basket_return(market.returns_total, bench, *month, f"benchmark of {w.pie}"),
-            pie_month=pie_month.get(w.pie), reconciliation=next(r.difference for r in rows if r.item == w.pie)))
+            reconciliation=next(r.difference for r in rows if r.item == w.pie),
+            pie_returns=pie_three[w.pie][0] if pie_three else None, benchmark_returns=pie_three[w.pie][1] if pie_three else None))
 
     result.report_data = report.ReportData(
         measurement_date=date, rules_version=rules.rules_version(date), months_live=len(periods),
@@ -204,7 +250,7 @@ def _measure(cfg, date, ledger, valuation, daily, market, recorded, reference_di
         pies=lines, block_a=block_a, block_a_range=block_range,
         reconciliation_total=next(r.difference for r in rows if r.item == rules.TOTAL),
         reconciliation_cash=cash_row.difference, first_measurement=date == rules.FIRST_MEASUREMENT,
-        recorded_at=f"{rec.recorded_at:%H:%M}",
+        recorded_at=f"{rec.recorded_at:%H:%M}", pie_months=len(pie_periods),
         reconciliation_notes=[f"{r.item}: {r.note}" for r in rows if r.note],
         corrections=_corrections(reference_dir / "live_corrections.csv", date, out),
         limitations=_limitations(cfg, date, month, ledger, valuation, out),
@@ -285,6 +331,7 @@ def write_private(result: LiveResult, out_dir: Path) -> dict[str, str]:
         "positions.parquet": v.quantities.rename_axis("date"),
         "values.parquet": v.values.rename_axis("date"),
         "monthly.parquet": result.monthly,
+        **({"pie_monthly.parquet": result.pie_monthly} if result.pie_monthly is not None else {}),
         "reconciliation.parquet": pd.DataFrame([{"date": r.date, "item": r.item, "difference": r.difference,
                                                  "threshold": r.threshold, "note": r.note} for r in result.reconciliation]),
     }
