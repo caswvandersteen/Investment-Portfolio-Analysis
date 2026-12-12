@@ -69,6 +69,10 @@ a graphical interface.
 | D32 | SQLite is removed from the pipeline, the notebooks and `data/processed/`; one golden test still reads the frozen `portfolio.db` of the baseline, read-only, with Python's built-in `sqlite3` (step 5). | The baseline stays unchanged and no extra package is needed. |
 | D33 | The report shows no result typed in by hand: every number comes from the export. The export gets `fact_block_correlation` (the correlation of block A with block B, full period and per sub-period, as the risk stage calculates it), and the reference line and subtitle of the rolling-correlation chart read it through a measure (step 5). Tables added after version 1.0 are listed apart from the 18 of the baseline and tested against the risk stage. The date slicer stores no range, so it always spans the data. `tests/test_report.py` reads the report definition and fails on a stored date, a reference line with a fixed value or a text with a typed-in decimal number. This narrows D26. | The report had 0.62 typed in, where the data give 0.629 (0.630 in the baseline); a number typed in goes stale without notice when the portfolio changes. The 18 tables of version 1.0 stay exactly equal to the baseline. |
 | D34 | The monthly report gives each pie's return and that of its look-through benchmark for the month, year to date and since 30 November 2026, as rules section 5 asks for every return; the difference with the benchmark is shown since that date. The pie returns start a month after the portfolio because rules v1.2 applies from December 2026 and section 8 forbids applying it to November; in 2026 year to date also starts there. Months are chained like the portfolio's; the benchmark is rebalanced monthly (rules section 4.1). The returns are those of the pies as held: a version applies after the close of its `valid_from`, so one that starts on the measurement date itself does not count for the month. A version that changes the holdings or benchmark of a pie within the period, a pie without positions on a day, or a version from the measurement date with other pies stops the report until Cas decides how to report it; a change of target weights does not. Annualised pie returns, when they come, need 12 months since 30 November 2026 (rules section 5 applied to the pie record). Measurement dates before 31 December 2026 keep the layout of the report of November (decided by Cas). | Section 5 already required it, so the rules do not change; one month says little about a pie, the cumulative comparison with its benchmark does. |
+| D35 | Physical gold is a separate layer next to the equity portfolio: its own market series in the analyses (correlation with blocks A and B, sensitivity to the real rate, scenarios, exposure views), but not in the model portfolio, the backtest or the live record (design step for gold, G1, decided by Cas). | The method, the comparison with the baseline and the live record stay unchanged; physical gold has no independent check like the reconciliation with the app. |
+| D36 | Public outputs contain gold's market series and the analyses on it only. The holding, gold's share of total wealth and the combined view of the balance sheet stay local (`output/`, never committed, not on the dashboard screenshots) (G2). | D4: nothing about the total balance sheet is public by default. |
+| D37 | Gold is priced with a physically backed gold ETC in EUR on Yahoo (for example Xetra-Gold), at its Xetra close; the LBMA gold price in EUR is the third source for suspicious prices, if a free source proves available. Holdings are valued at that price, without a dealer discount; a discount per product type may be added later for the local overview (G3, G4). | Reuses the market-data pipeline and its checks with daily closes. The ETC's costs and its small difference with spot are stated as a limitation; returns and correlations do not depend on a constant discount. |
+| D38 | Locally, in `data/raw/`, only the current holding per product (weight, fineness, custody), no purchase history yet. Gold is configured as the general class "precious metal", so silver later is mainly configuration; its VAT and valuation are its own design step. In the currency exposure gold counts as its own currency, XAU (G5 to G7). | Little input, enough for the exposure and the local overview. Gold behaves differently from the dollar, which is the point of the macro thesis. |
 
 ## 3. Input
 
@@ -426,7 +430,8 @@ source, valuation time, costs and custody. Known points:
   contain nothing about the total balance sheet by default (D4).
 - New exposure views: inside or outside the financial system, and by
   jurisdiction.
-- Physical gold first.
+- Physical gold first: decided in D35 to D38, built after the report of
+  December 2026.
 
 ## 9. Build order
 
@@ -486,5 +491,5 @@ Decided by Cas when they come up:
 
 - The threshold for days on which a missing return becomes 0 (0 days on the
   baseline of 29 November 2026).
-- Price source and valuation time for gold, silver and bitcoin.
+- Price source and valuation time for silver and bitcoin (gold: D37).
 - Whether Power BI gets live pages.
