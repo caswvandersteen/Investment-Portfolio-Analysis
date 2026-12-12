@@ -354,6 +354,15 @@ Built in step 3 (`src/portfolio_analysis/live/`), with these additions:
   `portfolio data` would download) and must have been downloaded after 22:30
   Amsterdam time on the measurement date or later, because Yahoo shows the
   running price as the close during trading.
+- Working practice from the measurement date of 31 December 2026: the app
+  values are recorded on the month-end between 22:30 and 23:00, but
+  `portfolio data` and `portfolio live` run on the following evening after
+  22:30, or later. The download of the month-end evening lacked the close of
+  EPI.L and the dividend adjustment of CCJ for 30 November 2026, which Yahoo
+  added a day later (correction of 12 December 2026 in
+  `live_corrections.csv`). The rules allow a later download; it adds what
+  Yahoo had not processed yet (in November 2026 it also revised one other
+  close, by less than 0.001%).
 - The exports must run up to the measurement date (read from the file name
   `from_..._to_YYYY-MM-DD_...`).
 - Valuation on inception (a Saturday) and every weekday up to the measurement
