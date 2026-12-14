@@ -314,6 +314,57 @@ def test_private_results_hold_the_pie_months(setup, tmp_path):
     assert "pie_monthly.parquet" not in write_private(measured(setup), tmp_path / "out_nov")  # no pie returns before v1.2
 
 
+def test_position_weights_on_the_basis_of_the_pie_weights(setup):
+    # At the recording (30 Nov 22:43): MSFT 10 x 88 = 880, RIO 4 x 62.50 = 250 (P1, positions 1130), IUSS 100 x 10 = 1000 (P2);
+    # the reconstructed total with cash is 3534.35. Targets: MSFT and RIO 0.5 of P1 (0.6), IUSS 1.0 of P2 (0.4).
+    w = measured(setup).position_weights.set_index("instrument_id")
+    assert list(w.index) == ["MSFT", "RIO", "IUSS"] and list(w["pie"]) == ["P1", "P1", "P2"]
+    assert w["value_eur"].tolist() == pytest.approx([880.0, 250.0, 1000.0])
+    assert w["weight_in_pie"].tolist() == pytest.approx([880 / 1130, 250 / 1130, 1.0])
+    assert w["deviation_in_pie"].tolist() == pytest.approx([880 / 1130 - 0.5, 250 / 1130 - 0.5, 0.0], abs=1e-12)
+    assert w["weight_in_portfolio"].tolist() == pytest.approx([880 / 3534.35, 250 / 3534.35, 1000 / 3534.35])
+    assert w["target_in_portfolio"].tolist() == pytest.approx([0.3, 0.3, 0.4])
+    assert w["deviation_in_portfolio"].tolist() == pytest.approx([880 / 3534.35 - 0.3, 250 / 3534.35 - 0.3, 1000 / 3534.35 - 0.4])
+    assert list(w.reset_index().columns) == compare.POSITION_WEIGHT_COLUMNS
+    # D43: they agree with the pie weights of the report: the positions of P1 plus its cash (4.35) are P1's weight
+    p1 = next(p for p in measured(setup).report_data.pies if p.pie == "P1")
+    assert w.loc[["MSFT", "RIO"], "weight_in_portfolio"].sum() + 4.35 / 3534.35 == pytest.approx(p1.weight, abs=1e-12)
+
+
+def test_report_json_refuses_a_missing_or_unknown_field(setup):
+    text = report.to_json(measured(setup).report_data)
+    plain = json.loads(text)
+    for broken in ({k: v for k, v in plain.items() if k != "limitations"}, {**plain, "extra": 1},
+                   {**plain, "pies": [{k: v for k, v in plain["pies"][0].items() if k != "pie_returns"}]}):
+        with pytest.raises(ValueError, match="expected"):
+            report.from_json(json.dumps(broken))
+
+
+def test_position_weights_of_a_holding_not_held_and_a_position_outside_the_pies(setup):
+    cfg, live, _ = setup
+    recorded = read_pie_values(live / "pie_values.xlsx", cfg)[0][DATE]
+    values = pd.Series({"MSFT": 880.0, "IUSS": 1000.0, "IWDA": 100.0})  # RIO not held; IWDA held but in no pie
+    recon = compare.Reconstructed({"P1": 880.0, "P2": 1000.0}, 100.0, 50.0)  # total 2030
+    w = compare.position_weights(cfg, values, recon, recorded).set_index("instrument_id")
+    assert w.loc["RIO", "value_eur"] == 0.0 and w.loc["RIO", "weight_in_pie"] == 0.0 and w.loc["RIO", "deviation_in_pie"] == -0.5
+    assert w.loc["MSFT", "weight_in_pie"] == pytest.approx(1.0)
+    assert w.loc["IWDA", "pie"] == compare.OUTSIDE_PIES and np.isnan(w.loc["IWDA", "weight_in_pie"])
+    assert w.loc["IWDA", "weight_in_portfolio"] == pytest.approx(100 / 2030) and w.loc["IWDA", "target_in_portfolio"] == 0.0
+    with pytest.raises(measure.MeasureError, match="do not add up"):  # values that are not those of the reconstruction
+        compare.position_weights(cfg, values, compare.Reconstructed({"P1": 880.0, "P2": 1000.0}, 0.0, 50.0), recorded)
+
+
+@pytest.mark.parametrize("when", ["nov", "jan"])
+def test_private_results_hold_the_report_data_and_position_weights(setup, tmp_path, when):
+    from portfolio_analysis.live.run import write_private
+    result = measured(setup) if when == "nov" else measured_on(setup, tmp_path, JAN)
+    hashes = write_private(result, tmp_path / "out")
+    assert {"report.json", "position_weights.parquet"} <= set(hashes)
+    back = report.from_json((tmp_path / "out" / "report.json").read_text(encoding="utf-8"))
+    assert back == result.report_data and report.build(back) == report.build(result.report_data)
+    pd.testing.assert_frame_equal(pd.read_parquet(tmp_path / "out" / "position_weights.parquet"), result.position_weights)
+
+
 def test_report_of_november_keeps_its_layout(setup):
     text = report.build(measured(setup).report_data)
     assert "| Pie | Block | Target weight | Weight | Deviation | Band | In band | Benchmark | Benchmark, month | Pie, month |" in text

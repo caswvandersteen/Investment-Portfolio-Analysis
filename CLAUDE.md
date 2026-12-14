@@ -44,7 +44,10 @@ the step I asked for.
 - Tests: `python -m pytest` (all must pass before a change is done).
 - The package `src/portfolio_analysis` is installed in editable mode
   (`pip install -e .`), with the `portfolio` command: `check`, `data`, `run`,
-  `live`, `pricelist` and `balance` (`docs/tool_design.md`, section 5).
+  `live`, `pricelist`, `balance` and `cockpit` (`docs/tool_design.md`, section 5).
+- The cockpit (D42) is a Streamlit app in `src/portfolio_analysis/cockpit/`:
+  it only reads outputs and computes nothing; new numbers belong in the
+  commands that write outputs, with tests.
 - Power BI Desktop is in Dutch: use Dutch menu names when you give me steps.
 
 ## Repository layout

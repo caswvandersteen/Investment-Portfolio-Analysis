@@ -99,13 +99,22 @@ class Reconstructed:
         return sum(self.positions_by_pie.values()) + self.positions_outside_pies + self.cash
 
 
-def reconstruct(cfg: Config, ledger: Ledger, market: Market, recorded: Recorded, max_stale: int) -> Reconstructed:
-    """Positions after the transactions before the recording, at the closing prices of the measurement date."""
+def recorded_values(cfg: Config, ledger: Ledger, market: Market, recorded: Recorded, max_stale: int) -> pd.Series:
+    """Value in EUR of each position held at the moment the app values were recorded, at the closing prices of the measurement date."""
     date = pd.DatetimeIndex([pd.Timestamp(recorded.date)])
     held = positions(ledger, date, until=recorded.recorded_at).iloc[0]
     held = held[held > 0]
     prices = eur_prices(cfg.instruments, list(held.index), market, date, max_stale).iloc[0]
-    values = held * prices
+    return held * prices
+
+
+def reconstruct(cfg: Config, ledger: Ledger, market: Market, recorded: Recorded, max_stale: int,
+                values: pd.Series | None = None) -> Reconstructed:
+    """Positions after the transactions before the recording, at the closing prices of the measurement date.
+
+    `values` are those of recorded_values when the caller already has them.
+    """
+    values = recorded_values(cfg, ledger, market, recorded, max_stale) if values is None else values
     version = cfg.portfolio.version_on(recorded.date)
     pie_of = {h: p.name for p in version.pies.values() for h in p.holdings}
     by_pie = {pie: float(values[[i for i in values.index if pie_of.get(i) == pie]].sum()) for pie in version.pies}
@@ -127,6 +136,51 @@ def pie_weights(cfg: Config, recon: Reconstructed, recorded: Recorded) -> tuple[
                              pie.target_weight * (1 - band), pie.target_weight * (1 + band)))
     block_a = sum(w.weight for w in out if w.block == "A")
     return out, block_a, tuple(version.rules["block_a_range"])
+
+
+OUTSIDE_PIES = "Outside pies"
+POSITION_WEIGHT_COLUMNS = ["instrument_id", "pie", "value_eur", "weight_in_pie", "target_in_pie", "deviation_in_pie",
+                           "weight_in_portfolio", "target_in_portfolio", "deviation_in_portfolio"]
+
+
+def position_weights(cfg: Config, values: pd.Series, recon: Reconstructed, recorded: Recorded) -> pd.DataFrame:
+    """Weight of each position, for the private cockpit only (D43, decided by Cas; not part of the measurement rules).
+
+    On the basis of the pie weights (rules section 4.3): the positions held at
+    the moment the app values were recorded, at the closing prices of the
+    measurement date. The weight in its pie is the position's value divided by
+    the value of all positions in that pie, without the cash inside the pie,
+    so that the weights of a pie add up to 1 like its target weights. The
+    weight in the portfolio is divided by the reconstructed total, cash
+    included, the denominator of the pie weights. A holding of the version
+    that is not held shows with value 0; a position held outside the pies of
+    the version shows with pie "Outside pies" and target 0.
+    """
+    version = cfg.portfolio.version_on(recorded.date)
+    rows = []
+    for pie in version.pies.values():
+        in_pie = float(sum(values.get(h, 0.0) for h in pie.holdings))
+        for h, target in pie.holdings.items():
+            value = float(values.get(h, 0.0))
+            rows.append({"instrument_id": h, "pie": pie.name, "value_eur": value,
+                         "weight_in_pie": value / in_pie if in_pie else float("nan"), "target_in_pie": target,
+                         "weight_in_portfolio": value / recon.total, "target_in_portfolio": target * pie.target_weight})
+    in_version = {h for p in version.pies.values() for h in p.holdings}
+    for i in sorted(set(values.index) - in_version):
+        rows.append({"instrument_id": i, "pie": OUTSIDE_PIES, "value_eur": float(values[i]), "weight_in_pie": float("nan"),
+                     "target_in_pie": 0.0, "weight_in_portfolio": float(values[i]) / recon.total, "target_in_portfolio": 0.0})
+    out = pd.DataFrame(rows)
+    out["deviation_in_pie"] = out["weight_in_pie"] - out["target_in_pie"]
+    out["deviation_in_portfolio"] = out["weight_in_portfolio"] - out["target_in_portfolio"]
+    out = out[POSITION_WEIGHT_COLUMNS]
+    # the same values as the reconstruction: the positions add up to it, and each pie with positions to 1. A failure is
+    # a bug that also puts the reconstruction in doubt, so it stops the measurement with a message and a manifest.
+    if abs(out["value_eur"].sum() - (recon.total - recon.cash)) > 1e-9 * max(1.0, abs(recon.total)):
+        raise MeasureError("position weights: the position values do not add up to the reconstruction (a bug)")
+    sums = out[out["pie"] != OUTSIDE_PIES].groupby("pie")["weight_in_pie"].sum(min_count=1).dropna()
+    if not ((sums - 1).abs() < 1e-9).all():
+        raise MeasureError(f"position weights: the weights in a pie do not add up to 1 (a bug): {sums.to_dict()}")
+    return out
 
 
 @dataclass

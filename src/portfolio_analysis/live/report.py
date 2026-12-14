@@ -8,7 +8,8 @@ measures before 6 months.
 """
 
 import datetime as dt
-from dataclasses import dataclass, field, fields
+import json
+from dataclasses import asdict, dataclass, field, fields
 
 from ..config import looks_like_amount
 from . import rules
@@ -84,6 +85,39 @@ def check_private(data: ReportData) -> None:
                 raise ValueError(f"{path} looks like it contains an amount or quantity: {x!r}; the public report never contains them")
         elif not abs(x) <= MAX_FRACTION:
             raise ValueError(f"{path} = {x!r} is not a fraction; the public report receives returns and weights only")
+
+
+def to_json(data: ReportData) -> str:
+    """The report data as JSON, for output/live/<date>/report.json: what the cockpit reads (D42)."""
+    plain = asdict(data)
+    plain["measurement_date"] = data.measurement_date.isoformat()
+    return json.dumps(plain, indent=2, allow_nan=False)
+
+
+def from_json(text: str) -> ReportData:
+    """The inverse of to_json; a missing or unknown field is an error."""
+    plain = json.loads(text)
+
+    def exact(obj: dict, cls) -> dict:
+        names = {f.name for f in fields(cls)}
+        if set(obj) != names:
+            raise ValueError(f"report.json: {cls.__name__} has fields {sorted(set(obj))}, expected {sorted(names)}")
+        return obj
+
+    def returns(x):
+        return None if x is None else Returns(**exact(x, Returns))
+
+    exact(plain, ReportData)
+    for p in plain["pies"]:
+        exact(p, PieLine)
+
+    plain["measurement_date"] = dt.date.fromisoformat(plain["measurement_date"])
+    for key in ("portfolio_twr", "portfolio_mwr", "main_benchmark", "model"):
+        plain[key] = returns(plain[key])
+    plain["pies"] = [PieLine(**{**p, "pie_returns": returns(p["pie_returns"]), "benchmark_returns": returns(p["benchmark_returns"])})
+                     for p in plain["pies"]]
+    plain["block_a_range"] = tuple(plain["block_a_range"])
+    return ReportData(**plain)
 
 
 def pct(x: float, signed: bool = True, digits: int = 2) -> str:

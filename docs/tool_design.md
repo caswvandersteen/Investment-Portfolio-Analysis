@@ -77,6 +77,7 @@ a graphical interface.
 | D40 | `portfolio balance --date YYYY-MM-DD` makes the local balance sheet on a measurement date (K4): the equity portfolio and its cash as the final live results of that date value them, and the physical gold at the Xetra-Gold close of that date, by fine weight (pieces × gross weight × fineness) and without a dealer discount. Input: `data/raw/balance.xlsx` with the sheets `precious_metals` (per product: instrument, product, pieces, gross weight in grams, fineness, custody, inside the financial system yes or no, jurisdiction) and `accounts` (exactly one row, for Trading 212; other accounts are not part of the overview yet); without the file the command makes an empty one and stops. Views: asset class, currency (economic split per position, cash in EUR, gold as XAU), inside or outside the financial system, jurisdiction. It writes `output/balance/<date>/balance.xlsx` only and prints neither shares nor amounts: the terminal shows the checks and the path, because terminal output is easily copied elsewhere. Custody, the financial-system flag and the jurisdiction are kept per product in that private file, so the prepared columns of `instruments.csv` stay empty. The file holds the current holding (D38): for an older date the output states that today's holding is valued at that date's price. | The same price day as the live record, so the overview ties to the app values; where gold is kept is private, like its amount. |
 | D41 | The tool gets a visual, interactive layer in three phases, after gold: a private cockpit on the local machine (amounts allowed, never online), then a public site (returns, weights and percentages only, with the same check as the monthly report), then the larger functions (what-if lab, thesis monitor, balance sheet, AI explanation). Each phase is its own design step with Cas's decisions; the first one revises D5 (decided by Cas, 14 December 2026). | The pipeline already separates private from public outputs; an application is a new layer on top of them, not a new calculation. |
 | D42 | Phase 1 of D41, the private cockpit (decided by Cas, 14 December 2026). (1) It is built with Streamlit; its charts are Plotly figures from one module, which the public site of phase 2 reuses as static pages. (2) Power BI stays as it is: its export and its five pages remain and stay tested, and new functions go into the cockpit only (this revises D5). (3) Six pages, built in this order: overview, live record, data and checks, model analysis, the separate layer, balance sheet. The backtest and the live record are never drawn as one line. (4) The cockpit only reads the outputs of `portfolio run`, `portfolio live` and `portfolio balance` and computes nothing beyond sorting and filtering; it starts no commands. Every page names the run and the download its numbers come from, and says so when an output is missing or out of date instead of showing an empty page. It listens on localhost only, with Streamlit's usage statistics off, both set by `portfolio cockpit` itself and tested. What it shows is never committed. | Streamlit is Python only, so the what-if lab of phase 3 can call the tested package functions instead of a second implementation, and shared figures keep the cockpit and the public site consistent. Power BI keeps its place at no extra cost. Pages 1 to 3 are the ones used every month. Downloading data and fixing a measurement stay in the terminal, with their manifests and checks. |
+| D43 | The weight of a position, shown in the cockpit only (decided by Cas, 14 December 2026): its value divided by the value of all positions in its pie, without the cash inside the pie, against its target weight in the pie; and its value divided by the reconstructed total, against its target weight in the portfolio. Both on the basis of the pie weights (rules section 4.3): the positions held when the app values were recorded, at the closing prices of the measurement date. `portfolio live` writes them to `output/live/<date>/position_weights.parquet`, next to `report.json`. They are not part of the measurement rules and not in the public report. | The weights of a pie then add up to 1, like its target weights, and the position weights agree with the pie weights the report shows. The cockpit computes nothing (D42), so the command writes them. |
 
 ## 3. Input
 
@@ -249,6 +250,8 @@ src/portfolio_analysis/
                            MWR, reconciliation, comparisons, monthly report
   export/                  Power BI star schema, price list
   balance.py               local balance sheet with physical gold (private)
+  cockpit/                 the private cockpit (D42): loaders with their sources, Plotly
+                           figures, Streamlit pages; reads outputs, never writes
   sql/                     DuckDB data-quality queries
   pipeline.py              stages, run manifest
   cli.py                   `portfolio` commands
@@ -338,6 +341,15 @@ whole and carries a run.json naming the run. The tables of version 1.0 in
   measurement date (D40), in `output/balance/<date>/balance.xlsx`. It needs
   the final live results of that date and `data/raw/balance.xlsx`; it prints
   only the checks and where the file was written, no shares or amounts.
+- `portfolio cockpit`: the private cockpit (D42) in the browser, on the
+  outputs of the folder given with `--project-dir` (default: the current
+  folder). It starts Streamlit on localhost only, headless and without usage
+  statistics, and writes no files and no run manifest. Pages: overview, live
+  record, data and checks (model analysis, the separate layer and the balance
+  sheet follow). For it, `portfolio live` also writes `report.json` (the data
+  the report is built from) and `position_weights.parquet` to
+  `output/live/<date>/`: the weight of each position in its pie and in the
+  portfolio (D43).
 
 Every command says what it did and where the results are.
 

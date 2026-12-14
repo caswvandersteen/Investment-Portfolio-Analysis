@@ -7,7 +7,8 @@ name = "portfolio-analysis"
 version = "0.1.0"
 description = "Data pipeline, performance and risk analysis of a personal equity portfolio"
 requires-python = ">=3.12"
-dependencies = ["pandas", "numpy", "openpyxl", "pyarrow", "yfinance", "matplotlib", "pyyaml", "duckdb"]
+dependencies = ["pandas", "numpy", "openpyxl", "pyarrow", "yfinance", "matplotlib", "pyyaml", "duckdb",
+                "streamlit", "plotly"]   # the private cockpit (D42)
 
 [project.optional-dependencies]
 # Tests, and running the notebooks headless

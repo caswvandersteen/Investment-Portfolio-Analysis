@@ -10,6 +10,7 @@
     portfolio live --date ... --draft       the same on uncommitted changes; report only in output/live/
     portfolio pricelist --date YYYY-MM-DD   closing prices and ECB rates on a date (output/pricelist/<date>.xlsx)
     portfolio balance --date YYYY-MM-DD     local balance sheet with physical gold (output/balance/<date>/, private)
+    portfolio cockpit                       the private cockpit in the browser, on localhost only (reads outputs)
 
 Run it from the repository root.
 """
@@ -470,7 +471,42 @@ def build_parser() -> argparse.ArgumentParser:
     balance.add_argument("--output-dir", default="output/balance", help="folder for the balance sheet (default: output/balance)")
     balance.add_argument("--runs-dir", default="output/runs", help="folder for run manifests (default: output/runs)")
     balance.set_defaults(func=cmd_balance)
+
+    cockpit = commands.add_parser("cockpit", help="the private cockpit in the browser, on this computer only (reads, never writes)")
+    cockpit.add_argument("--project-dir", default=".", help="the folder whose outputs are shown (default: the current folder)")
+    cockpit.add_argument("--port", type=int, default=8501, help="local port (default: 8501)")
+    cockpit.set_defaults(func=cmd_cockpit)
     return parser
+
+
+def cockpit_command(port: int) -> list[str]:
+    """Streamlit on localhost only and without usage statistics (D42).
+
+    Command-line options override any Streamlit config file. Headless, so
+    Streamlit never asks for an email address on its first start; the
+    command prints the address to open instead.
+    """
+    app = Path(__file__).resolve().parent / "cockpit" / "app.py"
+    return [sys.executable, "-m", "streamlit", "run", str(app),
+            "--server.address", "localhost", "--browser.serverAddress", "localhost",
+            "--browser.gatherUsageStats", "false", "--server.headless", "true", "--client.toolbarMode", "viewer",
+            "--server.port", str(port)]
+
+
+def cmd_cockpit(args: argparse.Namespace) -> int:
+    import os
+    import subprocess
+
+    from .cockpit.ui import PROJECT_ENV
+
+    project = Path(args.project_dir).resolve()
+    if not (project / "config").is_dir():
+        print(f"ERROR  {project} has no config/ folder; give the repository folder with --project-dir.")
+        return 1
+    print(f"portfolio cockpit: the outputs in {project} (private: this computer only).")
+    print(f"Open http://localhost:{args.port} in your browser (Ctrl+click). Stop the cockpit with Ctrl+C.")
+    env = {**os.environ, PROJECT_ENV: str(project)}
+    return subprocess.call(cockpit_command(args.port), env=env)
 
 
 def _label(value: str) -> str:

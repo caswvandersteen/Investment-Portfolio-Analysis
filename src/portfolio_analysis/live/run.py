@@ -34,6 +34,7 @@ class LiveResult:
     reconciliation: list = field(default_factory=list)
     report_data: report.ReportData | None = None
     ledger: measure.Ledger | None = None
+    position_weights: pd.DataFrame | None = None  # private, for the cockpit only (D42)
 
     @property
     def errors(self) -> list[Finding]:
@@ -193,8 +194,10 @@ def _measure(cfg, date, ledger, valuation, daily, market, recorded, reference_di
                                  measure.mwr(valuation.total, valuation.flows, rules.INCEPTION, date))
 
     rec = recorded[date]
-    recon = compare.reconstruct(cfg, ledger, market, rec, max_stale)
+    values = compare.recorded_values(cfg, ledger, market, rec, max_stale)
+    recon = compare.reconstruct(cfg, ledger, market, rec, max_stale, values)
     weights, block_a, block_range = compare.pie_weights(cfg, recon, rec)
+    result.position_weights = compare.position_weights(cfg, values, recon, rec)
     rows = compare.reconcile(recon, rec)
     notes_path = reference_dir / "reconciliation_notes.csv"
     if not notes_path.exists():
@@ -321,7 +324,11 @@ def _limitations(cfg, date, month, ledger, valuation, out) -> list[str]:
 # ---------------------------------------------------------------------------- writing
 
 def write_private(result: LiveResult, out_dir: Path) -> dict[str, str]:
-    """output/live/<date>/: daily values, positions, monthly returns and reconciliation (private: amounts)."""
+    """output/live/<date>/: daily values, positions, monthly returns and reconciliation (private: amounts).
+
+    For the cockpit (D42) also the position weights and report.json, the
+    report data the public report is built from.
+    """
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     v = result.valuation
@@ -334,9 +341,13 @@ def write_private(result: LiveResult, out_dir: Path) -> dict[str, str]:
         **({"pie_monthly.parquet": result.pie_monthly} if result.pie_monthly is not None else {}),
         "reconciliation.parquet": pd.DataFrame([{"date": r.date, "item": r.item, "difference": r.difference,
                                                  "threshold": r.threshold, "note": r.note} for r in result.reconciliation]),
+        **({"position_weights.parquet": result.position_weights} if result.position_weights is not None else {}),
     }
     hashes = {}
     for name, frame in frames.items():
         frame.to_parquet(out_dir / name)
         hashes[name] = raw.sha256(out_dir / name)
+    if result.report_data is not None:
+        (out_dir / "report.json").write_text(report.to_json(result.report_data), encoding="utf-8")
+        hashes["report.json"] = raw.sha256(out_dir / "report.json")
     return hashes
