@@ -40,6 +40,7 @@ PRICE_COLUMNS = ["instrument_id", "name", "isin", "role", "pie", "symbol", "curr
                  "fx_rate", "fx_date", "price_eur", "note"]
 FX_COLUMNS = ["currency", "rate", "rate_date"]
 OTHER_LISTING = "price of another listing of the same security: the listing held is not on Yahoo"
+SEPARATE_LAYER = "Separate layer"  # physical gold, priced per gram (D35, D37)
 
 
 @dataclass
@@ -92,15 +93,16 @@ def build_pricelist(cfg: Config, market: Market, date: dt.date) -> PriceList:
             price, currency = price / 100, "GBP"
         rate, rate_date = (1.0, None) if currency == "EUR" else fx[currency]
         if inst.instrument_role == "benchmark":
-            pie = "Benchmark"
+            pie, note = "Benchmark", ""
+        elif inst.instrument_role == "separate_layer":
+            pie, note = SEPARATE_LAYER, f"price per {inst.unit}"
         else:
             pie = pie_of.get(inst.instrument_id, f"not in version {version.version}")
-        held = bool(symbols.loc[inst.instrument_id, "held_listing"])
+            note = "" if bool(symbols.loc[inst.instrument_id, "held_listing"]) else OTHER_LISTING
         rows.append({
             "instrument_id": inst.instrument_id, "name": inst.name, "isin": inst.isin, "role": inst.instrument_role,
             "pie": pie, "symbol": symbol, "currency": currency, "price": price, "price_date": price_date,
-            "fx_rate": rate, "fx_date": rate_date, "price_eur": price / rate,
-            "note": "" if held or inst.instrument_role == "benchmark" else OTHER_LISTING,
+            "fx_rate": rate, "fx_date": rate_date, "price_eur": price / rate, "note": note,
         })
     prices = pd.DataFrame(rows, columns=PRICE_COLUMNS)
     fx_table = pd.DataFrame([(c, *fx[c]) for c in currencies], columns=FX_COLUMNS)

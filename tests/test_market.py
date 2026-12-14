@@ -68,9 +68,10 @@ def baseline_overrides() -> bytes:
 
 @pytest.fixture(scope="module")
 def cfg():
-    """The configuration without live symbols (added in build step 3): the baseline download has no live series."""
+    """The configuration as the baseline was made with it: without the live symbols (build step 3) and without the
+    separate layer (gold, D35), because the baseline download has neither."""
     full = load_config(ROOT / "config")
-    inst = full.instruments.copy()
+    inst = full.instruments[full.instruments["instrument_role"] != "separate_layer"].copy()
     inst[["live_symbol", "live_currency"]] = pd.NA
     return dataclasses.replace(full, instruments=inst.astype({"live_symbol": "str", "live_currency": "str"}))
 
@@ -606,12 +607,15 @@ def test_sql_checks(bad_rows, fx_rate, failing):
 # ---------------------------------------------------------------------------- command line
 
 def config_without_live(folder: Path) -> Path:
-    """A copy of config/ with the live symbols left empty, like the configuration the baseline was made with."""
+    """A copy of config/ like the configuration the baseline was made with: the live symbols left empty and the
+    separate layer (gold, D35) left out."""
     import csv
     shutil.copytree(ROOT / "config", folder)
     path = folder / "instruments.csv"
     rows = list(csv.reader(io.StringIO(path.read_text(encoding="utf-8"), newline="")))
     cols = [rows[0].index("live_symbol"), rows[0].index("live_currency")]
+    role = rows[0].index("instrument_role")
+    rows = [rows[0]] + [row for row in rows[1:] if row[role] != "separate_layer"]
     for row in rows[1:]:
         for c in cols:
             row[c] = ""

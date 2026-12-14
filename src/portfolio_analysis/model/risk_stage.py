@@ -8,6 +8,8 @@ of the notebook; the constants it held come from config/ (the Taiwan values
 are columns of instruments.csv, with the notebook default written out).
 """
 
+from dataclasses import dataclass
+
 import numpy as np
 import pandas as pd
 
@@ -24,15 +26,31 @@ EXTRA_TABLES = ["block_correlation", "risk_contribution_blocks", "var_next_day",
                 "factor_moves", "factor_check", "taiwan_totals", "risk_summary"]
 
 
-def run_risk(cfg: Config, model: ModelResult, returns_total: pd.DataFrame, fx: pd.DataFrame,
-             real_yield: pd.Series) -> tuple[dict[str, pd.DataFrame], dict[str, pd.DataFrame]]:
-    """The ten risk tables of notebook 05, and the values it only displayed (EXTRA_TABLES, D26)."""
-    a = cfg.analysis
-    var_cfg = a["var"]
+@dataclass(frozen=True)
+class RiskSeries:
+    """The return series and factors the risk stage works with; the separate layer (D35) is compared with the same ones."""
+
+    pie_weights: pd.Series
+    pie_daily: pd.DataFrame
+    portfolio_daily: pd.Series
+    benchmark_daily: pd.Series
+    block_daily: pd.DataFrame
+    pie_weekly: pd.DataFrame
+    block_weekly: pd.DataFrame
+    portfolio_weekly: pd.Series
+    d_real: pd.Series  # weekly change of the US real yield, in percentage points
+    market_weekly: pd.Series  # MSCI World (IWDA) in EUR
+    fx_weekly: pd.DataFrame
+    world_in_usd: pd.Series
+    usd_weekly: pd.Series
+    cmod_usd: pd.Series  # commodities (CMOD) in USD
+    factors: pd.DataFrame  # the four scenario factors, weekly
+
+
+def risk_series(cfg: Config, model: ModelResult, returns_total: pd.DataFrame, fx: pd.DataFrame, real_yield: pd.Series) -> RiskSeries:
+    """Notebook 05's series: blocks, pies and the portfolio (daily and weekly), the real yield and the four factors."""
     blocks = cfg.portfolio.latest.blocks
     assert set(blocks) == {"A", "B"}, f"the risk stage compares block A with block B (notebook 05); portfolio.yaml has {sorted(blocks)}"
-    block_of = cfg.portfolio.latest.block_of()
-    subperiods = {label: (pd.Timestamp(s), pd.Timestamp(e)) for label, (s, e) in a["subperiods"].items()}
     holdings = model.holdings
     pie_daily = model.pie_returns.dropna()
 
@@ -43,9 +61,42 @@ def run_risk(cfg: Config, model: ModelResult, returns_total: pd.DataFrame, fx: p
         block: pie_daily[pies].mul(pie_weights[pies]).sum(axis=1) / pie_weights[pies].sum()
         for block, pies in blocks.items()
     })
-    pie_weekly = to_weekly(pie_daily).dropna()
-    block_weekly = to_weekly(block_daily).dropna()
-    portfolio_weekly = to_weekly(portfolio_daily).dropna()
+    real_yield_weekly = real_yield.resample("W-FRI").last()
+    d_real = real_yield_weekly.diff().rename("d_real_yield")
+    fx_returns = fx.shift(1) / fx - 1  # return of holding the foreign currency for a EUR investor
+    fx_weekly = to_weekly(fx_returns).dropna(how="all")
+    iwda_weekly = to_weekly(returns_total["IWDA"])
+    usd_weekly = fx_weekly["USD"]
+    world_in_usd = ((1 + iwda_weekly) / (1 + usd_weekly) - 1).rename("world equity (USD)")
+    cmod_usd = ((1 + to_weekly(returns_total["CMOD"])) / (1 + usd_weekly) - 1).rename("commodities (USD)")
+    factors = pd.concat([
+        world_in_usd.rename("world equity (USD)"),
+        d_real.rename("real yield (pp)"),
+        usd_weekly.rename("USD"),
+        cmod_usd,
+    ], axis=1, sort=True)
+    return RiskSeries(
+        pie_weights=pie_weights, pie_daily=pie_daily, portfolio_daily=portfolio_daily, benchmark_daily=benchmark_daily,
+        block_daily=block_daily, pie_weekly=to_weekly(pie_daily).dropna(), block_weekly=to_weekly(block_daily).dropna(),
+        portfolio_weekly=to_weekly(portfolio_daily).dropna(), d_real=d_real,
+        market_weekly=to_weekly(returns_total["IWDA"]).rename("market"), fx_weekly=fx_weekly, world_in_usd=world_in_usd,
+        usd_weekly=usd_weekly, cmod_usd=cmod_usd, factors=factors,
+    )
+
+
+def run_risk(cfg: Config, model: ModelResult, returns_total: pd.DataFrame, fx: pd.DataFrame,
+             real_yield: pd.Series) -> tuple[dict[str, pd.DataFrame], dict[str, pd.DataFrame]]:
+    """The ten risk tables of notebook 05, and the values it only displayed (EXTRA_TABLES, D26)."""
+    a = cfg.analysis
+    var_cfg = a["var"]
+    blocks = cfg.portfolio.latest.blocks
+    block_of = cfg.portfolio.latest.block_of()
+    subperiods = {label: (pd.Timestamp(s), pd.Timestamp(e)) for label, (s, e) in a["subperiods"].items()}
+    holdings = model.holdings
+    rs = risk_series(cfg, model, returns_total, fx, real_yield)
+    pie_weights, pie_daily = rs.pie_weights, rs.pie_daily
+    portfolio_daily, benchmark_daily, block_daily = rs.portfolio_daily, rs.benchmark_daily, rs.block_daily
+    pie_weekly, block_weekly, portfolio_weekly = rs.pie_weekly, rs.block_weekly, rs.portfolio_weekly
 
     # 1. Do the blocks diversify each other?
     pie_corr = pie_weekly.corr()
@@ -57,9 +108,7 @@ def run_risk(cfg: Config, model: ModelResult, returns_total: pd.DataFrame, fx: p
     }, axis=1).rolling(a["rolling"]["volatility_days"]).std() * np.sqrt(TRADING_DAYS)
 
     # 2. The real interest rate
-    real_yield_weekly = real_yield.resample("W-FRI").last()
-    d_real = real_yield_weekly.diff().rename("d_real_yield")
-    market_weekly = to_weekly(returns_total["IWDA"]).rename("market")
+    d_real, market_weekly = rs.d_real, rs.market_weekly
     targets = pd.concat([block_weekly.add_prefix("Block "), pie_weekly], axis=1)
     rows = {}
     for name in targets.columns:
@@ -161,8 +210,7 @@ def run_risk(cfg: Config, model: ModelResult, returns_total: pd.DataFrame, fx: p
     stress_table = pd.DataFrame(stress_rows)
 
     # 6. Currency risk: exposure by listing and economic view (shown in notebook 05) ...
-    fx_returns = fx.shift(1) / fx - 1  # return of holding the foreign currency for a EUR investor
-    fx_weekly = to_weekly(fx_returns).dropna(how="all")
+    fx_weekly = rs.fx_weekly
     econ_labels = a["display"]["econ_labels"]
     listing_exposure = holdings.groupby("listing_currency")["weight_in_portfolio"].sum()
     economic_exposure = (holdings[list(econ_labels)].mul(holdings["weight_in_portfolio"], axis=0).sum()).rename(index=econ_labels)
@@ -172,19 +220,12 @@ def run_risk(cfg: Config, model: ModelResult, returns_total: pd.DataFrame, fx: p
     unmodelled = exposure.loc[[econ_labels["econ_other_dm"], econ_labels["econ_em"]]].sum()  # no single exchange rate
 
     # ... and the effective USD exposure of the portfolio
-    iwda_weekly = to_weekly(returns_total["IWDA"])
-    usd_weekly = fx_weekly["USD"]
-    world_in_usd = ((1 + iwda_weekly) / (1 + usd_weekly) - 1).rename("world equity (USD)")
+    usd_weekly, world_in_usd = rs.usd_weekly, rs.world_in_usd
     usd_model = ols(portfolio_weekly, pd.concat([world_in_usd, usd_weekly.rename("USD")], axis=1))
 
     # 7. Hypothetical scenarios: factor betas per pie
-    cmod_usd = ((1 + to_weekly(returns_total["CMOD"])) / (1 + usd_weekly) - 1).rename("commodities (USD)")
-    factors = pd.concat([
-        world_in_usd.rename("world equity (USD)"),
-        d_real.rename("real yield (pp)"),
-        usd_weekly.rename("USD"),
-        cmod_usd,
-    ], axis=1, sort=True)
+    factors = rs.factors
+    cmod_usd = rs.cmod_usd
     factor_names = list(factors.columns)
     pie_betas, pie_r2 = {}, {}
     for pie in pie_weekly.columns:

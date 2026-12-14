@@ -122,6 +122,24 @@ def measured(setup, mkt=None):
 
 # ---------------------------------------------------------------------------- hand-calculated results
 
+@pytest.mark.parametrize("missing", ["", None])
+def test_physical_gold_without_isin_takes_no_transactions(setup, tmp_path, monkeypatch, missing):
+    # Gold has no ISIN (D35): the deposits, interest and fees without one must not be booked on it, whether the
+    # export reader gives their ISIN as empty text (as now) or as a missing value
+    from portfolio_analysis.live import run as live_run
+    real = live_run.read_exports
+    monkeypatch.setattr(live_run, "read_exports", lambda folder: real(folder).assign(
+        ISIN=lambda d: d["ISIN"].where(d["ISIN"] != "", missing)))
+    cfg, live, reference = setup
+    gold = load_config(ROOT / "config").instruments.query("instrument_id == 'GOLD'")
+    with_gold = dataclasses.replace(cfg, instruments=pd.concat([cfg.instruments, gold], ignore_index=True))
+    plain, result = measured(setup), run_live(with_gold, DATE, live, market(), reference)
+    assert not result.errors, result.errors
+    assert "GOLD" not in set(result.ledger.transactions["instrument_id"].dropna())
+    assert (~result.ledger.transactions["ISIN"].astype(object).fillna("").astype(bool)).sum() > 0, "the export has rows without an ISIN"
+    pd.testing.assert_frame_equal(result.monthly, plain.monthly)
+
+
 def test_opening_position_and_cash(setup):
     result = measured(setup)
     assert not result.errors, result.errors

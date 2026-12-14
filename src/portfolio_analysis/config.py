@@ -28,6 +28,10 @@ TOLERANCE = 1e-9
 LIVE_INCEPTION = dt.date(2026, 10, 31)  # docs/measurement_rules.md, section 1
 
 ECON_COLUMNS = ["econ_usd", "econ_eur", "econ_gbp", "econ_chf", "econ_cad", "econ_other_dm", "econ_em"]
+# A precious metal counts as its own currency in the currency exposure (D38). Kept apart from ECON_COLUMNS, which are
+# the currency split of the equity portfolio as version 1.0 defined it; a holding has 0 here, a benchmark nothing.
+METAL_ECON_COLUMNS = ["econ_xau"]
+METAL_LABELS = {"econ_xau": "XAU"}
 
 # Column headers of the currency split in the workbook; the main currency of a holding uses these labels
 ECON_WORKBOOK_LABELS = {
@@ -46,15 +50,16 @@ INSTRUMENT_COLUMNS = [
     # live valuation: the listing actually held, when the price series above is another listing (build step 3)
     "live_symbol", "live_currency",
     # economic currency split
-    *ECON_COLUMNS,
+    *ECON_COLUMNS, *METAL_ECON_COLUMNS,
     # scenarios
     "taiwan_blockade", "taiwan_invasion", "taiwan_source",
     # other attributes
     "dividend_yield", "score", "rating", "rationale", "note",
-    # prepared for other asset classes (empty for now)
+    # other asset classes: the unit a price is quoted per (a precious metal: gram); the other three are prepared, and
+    # empty, because custody is per product and kept locally (D36, D38)
     "unit", "custody", "in_financial_system", "jurisdiction",
 ]
-INSTRUMENT_NUMERIC = ["ter", *ECON_COLUMNS, "taiwan_blockade", "taiwan_invasion", "dividend_yield", "score"]
+INSTRUMENT_NUMERIC = ["ter", *ECON_COLUMNS, *METAL_ECON_COLUMNS, "taiwan_blockade", "taiwan_invasion", "dividend_yield", "score"]
 
 RULE_KEYS = ["pie_band_relative", "block_a_range", "max_position_multiple", "min_position_weight"]
 
@@ -525,6 +530,11 @@ def build_holdings(instruments: pd.DataFrame, version: PortfolioVersion) -> pd.D
         "block": frame["block"].astype("str"),
     })
     return out
+
+
+def separate_layers(instruments: pd.DataFrame) -> list[str]:
+    """The instruments of the separate layer (D35): market series in the analyses, never in the model or the live record."""
+    return instruments.loc[instruments["instrument_role"] == "separate_layer", "instrument_id"].tolist()
 
 
 def ecb_currencies(instruments: pd.DataFrame) -> list[str]:

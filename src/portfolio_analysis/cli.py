@@ -9,6 +9,7 @@
     portfolio live --date YYYY-MM-DD        live measurement up to a measurement date; report in docs/live/
     portfolio live --date ... --draft       the same on uncommitted changes; report only in output/live/
     portfolio pricelist --date YYYY-MM-DD   closing prices and ECB rates on a date (output/pricelist/<date>.xlsx)
+    portfolio balance --date YYYY-MM-DD     local balance sheet with physical gold (output/balance/<date>/, private)
 
 Run it from the repository root.
 """
@@ -23,7 +24,7 @@ import pandas as pd
 
 from . import pipeline
 from .check import CheckResult, Finding, run_checks
-from .config import build_holdings
+from .config import build_holdings, separate_layers
 from .data import raw
 from .model.analysis import SERIES
 
@@ -45,8 +46,10 @@ def _print_result(result: CheckResult, online: bool) -> None:
         cfg = result.config
         latest = cfg.portfolio.latest
         n_holdings = len(build_holdings(cfg.instruments, latest)) if not result.errors else sum(len(p.holdings) for p in latest.pies.values())
+        layers = separate_layers(cfg.instruments)
         print(f"{len(cfg.instruments)} instruments, {len(cfg.portfolio.versions)} portfolio version(s), "
-              f"latest: version {latest.version} valid from {latest.valid_from}, {len(latest.pies)} pies, {n_holdings} holdings.")
+              f"latest: version {latest.version} valid from {latest.valid_from}, {len(latest.pies)} pies, {n_holdings} holdings"
+              + (f"; separate layer: {', '.join(layers)}." if layers else "."))
 
     n_err, n_warn = len(result.errors), len(result.warnings)
     warn_text = f"{n_warn} warning{'s' if n_warn != 1 else ''}"
@@ -290,7 +293,7 @@ def cmd_live(args: argparse.Namespace) -> int:
 
 
 def cmd_pricelist(args: argparse.Namespace) -> int:
-    from .export.pricelist import build_pricelist, write_pricelist
+    from .export.pricelist import OTHER_LISTING, build_pricelist, write_pricelist
     from .live.measure import MeasureError
     from .live.run import load_market
 
@@ -333,7 +336,7 @@ def cmd_pricelist(args: argparse.Namespace) -> int:
     if not n_err:
         dates = pl.prices["price_date"].value_counts().sort_index(ascending=False)
         print(f"{len(pl.prices)} prices; price dates: " + ", ".join(f"{d} ({n})" for d, n in dates.items()))
-        other = pl.prices.loc[pl.prices["note"] != "", "instrument_id"].tolist()
+        other = pl.prices.loc[pl.prices["note"] == OTHER_LISTING, "instrument_id"].tolist()
         if other:
             print(f"Priced on another listing than the one held (not on Yahoo): {', '.join(other)}")
         print("ECB rates: " + ", ".join(f"{r.currency} {r.rate:g} ({r.rate_date})" for r in pl.fx.itertuples()))
@@ -342,6 +345,60 @@ def cmd_pricelist(args: argparse.Namespace) -> int:
         print(f"Result: {n_err} error{'s' if n_err != 1 else ''}, {warn_text}. No price list was written.")
         return 1
     print(f"Result: OK, {warn_text}. Price list written to {target}.")
+    return 0
+
+
+def cmd_balance(args: argparse.Namespace) -> int:
+    from .balance import FILE, BalanceError, build_balance, read_input, template, write_balance
+    from .live.measure import MeasureError
+    from .live.run import load_market
+
+    started = dt.datetime.now().astimezone()
+    date = args.date
+    config_dir, reference_dir = Path(args.config_dir), Path(args.reference_dir)
+    print(f"portfolio balance --date {date} (private: output/balance/ only)")
+    print()
+
+    result = run_checks(config_dir, reference_dir)
+    if result.errors:
+        _print_findings(result.findings)
+        print("Result: the configuration has errors (see `portfolio check`); no balance sheet was made.")
+        return 1
+    cfg = result.config
+    path = Path(args.raw_dir) / FILE
+    if not path.exists():
+        template(path)
+        print(f"No {path} yet: an empty one is made. Fill in the sheets precious_metals (one row per product held)")
+        print("and accounts (one row for Trading 212), save it, and run this command again.")
+        print("Result: nothing was made yet.")
+        return 1
+
+    command = f"portfolio balance --date {date}"
+    inputs = [config_dir / n for n in INPUT_FILES] + [path]
+    run_dir = pipeline.new_run_dir(Path(args.runs_dir), started)
+    findings = [f for f in result.findings if f.level != "INFO"]
+    balance, outputs, extra = None, {}, {"balance_date": date.isoformat()}
+    try:
+        market = load_market(cfg, Path(args.processed_dir) / "market")
+        extra["market_raw_folder"] = market.raw_folder
+        metals, accounts = read_input(path, cfg)
+        balance = build_balance(cfg, date, Path(args.live_dir), market, metals, accounts)
+        target = write_balance(balance, Path(args.output_dir), {"market data downloaded at": market.downloaded_at,
+                                                                "raw download": market.raw_folder, "run": pipeline._rel(run_dir)})
+        outputs[pipeline._rel(target)] = raw.sha256(target)
+    except (BalanceError, MeasureError, OSError, KeyError) as exc:
+        findings.append(Finding("ERROR", "Balance sheet", str(exc)))
+    manifest = pipeline.write_manifest(run_dir, command, cfg, inputs, None, outputs, started, findings, extra)
+
+    _print_findings(findings)
+    n_err, warn_text = _counts(findings)
+    # No shares or amounts in the terminal (K5): terminal output is easily copied elsewhere,
+    # and the gold share and where it is kept stay in the private file only (D36).
+    print(f"Run manifest: {manifest}")
+    if n_err:
+        print(f"Result: {n_err} error{'s' if n_err != 1 else ''}, {warn_text}. No balance sheet was written.")
+        return 1
+    print(f"Result: OK, {warn_text}. Balance sheet (private, with amounts) written to {target}.")
     return 0
 
 
@@ -402,6 +459,17 @@ def build_parser() -> argparse.ArgumentParser:
     pricelist.add_argument("--output-dir", default="output/pricelist", help="folder for the price list (default: output/pricelist)")
     pricelist.add_argument("--runs-dir", default="output/runs", help="folder for run manifests (default: output/runs)")
     pricelist.set_defaults(func=cmd_pricelist)
+
+    balance = commands.add_parser("balance", help="local balance sheet on a measurement date, with physical gold (private)")
+    balance.add_argument("--date", required=True, type=_date, help="the measurement date, a calendar month-end (YYYY-MM-DD)")
+    balance.add_argument("--config-dir", default="config", help="folder with the config files (default: config)")
+    balance.add_argument("--reference-dir", default="data/reference", help="folder with price_overrides.csv and price_flags_reviewed.csv")
+    balance.add_argument("--raw-dir", default="data/raw", help="folder with balance.xlsx (default: data/raw)")
+    balance.add_argument("--processed-dir", default="data/processed", help="folder with market/ (default: data/processed)")
+    balance.add_argument("--live-dir", default="output/live", help="folder with the live results per date (default: output/live)")
+    balance.add_argument("--output-dir", default="output/balance", help="folder for the balance sheet (default: output/balance)")
+    balance.add_argument("--runs-dir", default="output/runs", help="folder for run manifests (default: output/runs)")
+    balance.set_defaults(func=cmd_balance)
     return parser
 
 

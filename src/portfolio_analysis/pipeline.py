@@ -46,11 +46,12 @@ import pandas as pd
 
 from . import sql
 from .check import Collector, Finding
-from .config import Config, build_holdings, ecb_currencies
+from .config import Config, build_holdings, ecb_currencies, separate_layers
 from .data import ecb, eurostat, fred, quality, raw
 from .data.eur import apply_overrides, ticker_returns, to_eur
 from .export.powerbi import build_added, build_powerbi
 from .model.analysis import ModelResult, run_model
+from .model.layer_stage import run_layers
 from .model.risk_stage import run_risk
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -375,6 +376,13 @@ def process_market_data(cfg: Config, raw_folder: Path, reference_dir: Path, as_o
     close = apply_overrides(data.close, overrides)
     adj_close = apply_overrides(data.adj_close, overrides)
 
+    # The separate layer (D35) may not change the model: a day on which only it has a price would add a day to the
+    # calendar of the backtest (with forward-filled prices for everything else). Stopped, never repaired.
+    own_days = layer_only_days(close, series, inst)
+    if len(own_days):
+        out.error("Separate layer", f"the separate layer has prices on days no other series has "
+                                    f"({[str(d.date()) for d in own_days[:5]]}); they would add days to the model calendar")
+
     # EUR conversion, quality flags and returns (notebook 02)
     fx = md.fx
     currency_by_symbol = series.drop_duplicates("yahoo_symbol").set_index("yahoo_symbol")["currency"]
@@ -410,6 +418,15 @@ def process_market_data(cfg: Config, raw_folder: Path, reference_dir: Path, as_o
         if not check.violations.empty:
             out.error(f"SQL check {check.name}", f"{check.description}: {len(check.violations)} rows break it, e.g. {_sample(check.violations)}")
     return md
+
+
+def layer_only_days(close: pd.DataFrame, series: pd.DataFrame, instruments: pd.DataFrame) -> pd.DatetimeIndex:
+    """Days on which only a series of the separate layer (D35) has a price: they would add days to the model calendar."""
+    layer_symbols = sorted(set(series.loc[series["ticker"].isin(separate_layers(instruments)), "yahoo_symbol"]))
+    if not layer_symbols:
+        return pd.DatetimeIndex([])
+    others = [s for s in series["yahoo_symbol"].unique() if s not in layer_symbols]
+    return close.index[close[others].isna().all(axis=1) & close[layer_symbols].notna().any(axis=1)]
 
 
 def _review_flags(adj_close_eur: pd.DataFrame, close_eur: pd.DataFrame, reference_dir: Path, checks: dict, out: Collector) -> pd.DataFrame:
@@ -564,32 +581,36 @@ class Analysis:
     model: ModelResult
     tables: dict[str, pd.DataFrame]  # the 16 tables of notebooks 04 and 05
     extras: dict[str, pd.DataFrame]  # the values those notebooks only displayed (D26)
-    powerbi: dict[str, pd.DataFrame]  # the 18 tables of notebook 06 and those added after version 1.0 (D33)
+    powerbi: dict[str, pd.DataFrame]  # the 18 tables of notebook 06 and those added after version 1.0 (D33, D35)
+    layers: dict[str, pd.DataFrame] = field(default_factory=dict)  # the separate layer (D35, model/layer_stage.py)
 
 
 def analyse(cfg: Config, md: MarketData) -> Analysis:
-    """Stages 3 to 5 on the market data: model, risk and the Power BI export (in memory).
+    """Stages 3 to 5 on the market data: model, risk, the separate layer and the Power BI export (in memory).
 
     The caller decides whether market data with errors may be used; the golden
     tests run this on the frozen baseline, whose price corrections leave one flag open.
     """
     model = run_model(cfg, md.returns_total, md.estr, md.hicp)
     risk_tables, risk_extras = run_risk(cfg, model, md.returns_total, md.fx, md.real_yield)
+    layers = run_layers(cfg, model, md.returns_total, md.fx, md.real_yield)
     tables = {**model.tables(), **risk_tables}
-    powerbi = {**build_powerbi(cfg, model.tables(), risk_tables), **build_added(risk_extras)}
-    return Analysis(model, tables, {**model.extra_tables(), **risk_extras}, powerbi)
+    powerbi = {**build_powerbi(cfg, model.tables(), risk_tables), **build_added(risk_extras, layers)}
+    return Analysis(model, tables, {**model.extra_tables(), **risk_extras}, powerbi, layers)
 
 
 def _stage_analysis(analysis: Analysis, model_dir: Path, powerbi_dir: Path, run_info: dict) -> list[Staged]:
     """Power BI first: the folder most likely to be held (by Power BI Desktop) is swapped before any other."""
-    model_frames = {f"{name}.parquet": (frame, name in INDEXED_TABLES) for name, frame in {**analysis.tables, **analysis.extras}.items()}
+    model_frames = {f"{name}.parquet": (frame, name in INDEXED_TABLES)
+                    for name, frame in {**analysis.tables, **analysis.extras, **analysis.layers}.items()}
     info = {**run_info, "hicp_last": str(analysis.model.hicp_last)}
     return [_stage(powerbi_dir, {f"{name}.parquet": (frame, False) for name, frame in analysis.powerbi.items()}, info),
             _stage(model_dir, model_frames, info)]
 
 
 def write_analysis(analysis: Analysis, model_dir: Path, powerbi_dir: Path, run_info: dict) -> dict[str, str]:
-    """data/processed/model/ (16 tables and the extras) and output/powerbi/ (the 18 tables and those added, D33), each replaced as a whole."""
+    """data/processed/model/ (16 tables, the extras and the separate layer) and output/powerbi/ (the 18 tables and those
+    added, D33 and D35), each replaced as a whole."""
     return _swap(_stage_analysis(analysis, model_dir, powerbi_dir, run_info))
 
 

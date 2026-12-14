@@ -73,6 +73,9 @@ a graphical interface.
 | D36 | Public outputs contain gold's market series and the analyses on it only. The holding, gold's share of total wealth and the combined view of the balance sheet stay local (`output/`, never committed, not on the dashboard screenshots) (G2). | D4: nothing about the total balance sheet is public by default. |
 | D37 | Gold is priced with a physically backed gold ETC in EUR on Yahoo (for example Xetra-Gold), at its Xetra close; the LBMA gold price in EUR is the third source for suspicious prices, if a free source proves available. Holdings are valued at that price, without a dealer discount; a discount per product type may be added later for the local overview (G3, G4). | Reuses the market-data pipeline and its checks with daily closes. The ETC's costs and its small difference with spot are stated as a limitation; returns and correlations do not depend on a constant discount. |
 | D38 | Locally, in `data/raw/`, only the current holding per product (weight, fineness, custody), no purchase history yet. Gold is configured as the general class "precious metal", so silver later is mainly configuration; its VAT and valuation are its own design step. In the currency exposure gold counts as its own currency, XAU (G5 to G7). | Little input, enough for the exposure and the local overview. Gold behaves differently from the dollar, which is the point of the macro thesis. |
+| D39 | Gold is built as the separate layer of D35 (Cas, K1 to K3, 14 December 2026). In `instruments.csv` it is one row, `GOLD`, with role `separate_layer` and asset class `precious_metal` (the one goes only with the other), unit `gram` and no ISIN, priced by Xetra-Gold (`4GLD.DE`, EUR): one unit is a claim to one gram of gold, and its custody fee is charged by the depository bank, not through the price. Its currency split is the new column `econ_xau` = 1; a holding has 0 there and a benchmark nothing, and the seven columns of version 1.0 are unchanged. The layer stage (`model/layer_stage.py`) compares its weekly returns with the series of the risk stage: performance, correlation with block A, block B, the portfolio and the main benchmark (full period, per sub-period and rolling 52 weeks), real-rate sensitivity, factor betas and the five scenarios, and the two historical stress windows (read as part of the scenarios of D35), from the first day of the model portfolio. A day on which only the layer has a price stops the market-data stage, because it would add a day to the calendar of the backtest. Its seven tables go to `data/processed/model/` and, as `fact_layer_*`, to `output/powerbi/`; the report gets no page for them (K3): the public site will show them. The golden tests run on the baseline without the gold row, as they run without the live symbols. The LBMA gold price is not available as a free series; the third source for a suspicious gold price is the daily EUR fixing of the Banque de France, looked up by hand and named in `price_overrides.csv` (K2). When broker rows are matched by ISIN, instruments without one are left out, because pandas matches empty keys to each other. Built on a branch, merged after the report of December 2026 (K1). | Gold is compared with exactly the series the blocks are, with the same download and checks; nothing of version 1.0 or of the live record changes, and the December measurement runs on unchanged code. |
+| D40 | `portfolio balance --date YYYY-MM-DD` makes the local balance sheet on a measurement date (K4): the equity portfolio and its cash as the final live results of that date value them, and the physical gold at the Xetra-Gold close of that date, by fine weight (pieces × gross weight × fineness) and without a dealer discount. Input: `data/raw/balance.xlsx` with the sheets `precious_metals` (per product: instrument, product, pieces, gross weight in grams, fineness, custody, inside the financial system yes or no, jurisdiction) and `accounts` (exactly one row, for Trading 212; other accounts are not part of the overview yet); without the file the command makes an empty one and stops. Views: asset class, currency (economic split per position, cash in EUR, gold as XAU), inside or outside the financial system, jurisdiction. It writes `output/balance/<date>/balance.xlsx` only and prints neither shares nor amounts: the terminal shows the checks and the path, because terminal output is easily copied elsewhere. Custody, the financial-system flag and the jurisdiction are kept per product in that private file, so the prepared columns of `instruments.csv` stay empty. The file holds the current holding (D38): for an older date the output states that today's holding is valued at that date's price. | The same price day as the live record, so the overview ties to the app values; where gold is kept is private, like its amount. |
+| D41 | The tool gets a visual, interactive layer in three phases, after gold: a private cockpit on the local machine (amounts allowed, never online), then a public site (returns, weights and percentages only, with the same check as the monthly report), then the larger functions (what-if lab, thesis monitor, balance sheet, AI explanation). Each phase is its own design step with Cas's decisions; the first one revises D5 (decided by Cas, 14 December 2026). | The pipeline already separates private from public outputs; an application is a new layer on top of them, not a new calculation. |
 
 ## 3. Input
 
@@ -87,10 +90,12 @@ none is dropped without asking Cas. No quantities, values or amounts.
 Columns (names may be refined during step 1, content may not be dropped):
 
 - **Identity:** `instrument_id` (the current ticker, unique), `isin`
-  (unique, check digit validated), `name`, `instrument_role` (`holding`,
-  `benchmark`; GDX is one row with role `holding`, its use as a benchmark
-  component follows from `portfolio.yaml`).
-- **Classification:** `asset_class` (now `equity` or `fund`), `instrument_type`
+  (unique, check digit validated; empty for physical gold, D39), `name`,
+  `instrument_role` (`holding`, `benchmark`, `separate_layer`; GDX is one row
+  with role `holding`, its use as a benchmark component follows from
+  `portfolio.yaml`; `separate_layer` is the market series of physical gold,
+  D35 and D39).
+- **Classification:** `asset_class` (`equity`, `fund` or `precious_metal`), `instrument_type`
   (workbook `Type`), `category` (`Thema`/`Ketenlaag`/`Regio`), `model`,
   `country`, `exchange`, `listing_currency` (workbook `Not. valuta`: the
   currency of the line held at the broker), `ter`, `replication`,
@@ -102,15 +107,19 @@ Columns (names may be refined during step 1, content may not be dropped):
   listing currency; `portfolio check --online` checks it on Yahoo, and
   `portfolio data` downloads it as its own series.
 - **Economic currency split:** `econ_usd`, `econ_eur`, `econ_gbp`, `econ_chf`,
-  `econ_cad`, `econ_other_dm`, `econ_em` (sum to 1 per row).
+  `econ_cad`, `econ_other_dm`, `econ_em` and, added for gold, `econ_xau` (sum to
+  1 per row; `econ_xau` is 0 for a holding, empty for a benchmark and 1 for
+  gold, D38 and D39).
 - **Scenarios:** `taiwan_blockade`, `taiwan_invasion`, `taiwan_source`
   (`explicit`, or `default_v1` for the positions that used the notebook default
   of −6%/−12%; the values are written out so results stay identical).
 - **Other attributes:** `dividend_yield`, `score`, `rating`, `rationale`
   (workbook column "Rol: waarom deze positie").
-- **Prepared for other asset classes (empty for now):** `unit` (share, gram,
-  troy ounce, bitcoin), `custody` (Trading 212, vault, self-custody),
-  `in_financial_system`, `jurisdiction`.
+- **Other asset classes:** `unit`, the unit a price is quoted per: `gram` for
+  a precious metal, empty for equities and funds (later for example troy ounce
+  or bitcoin). Prepared and empty: `custody`, `in_financial_system`,
+  `jurisdiction`; for physical gold they are kept per product in the private
+  `data/raw/balance.xlsx` (D40).
 
 Derived, not stored: weight in the portfolio, `Controle valuta` and
 `Hoofdvaluta`. Not part of the configuration (decided in step 1): the
@@ -216,6 +225,15 @@ The ECB currency list is derived from the instruments.
   total, within one cent per row, and warns when `recorded_at` is outside
   22:30 to 23:00.
 
+### 3.6 `data/raw/balance.xlsx` (private, never tracked)
+
+The physical holdings for the local balance sheet (D38, D40). Sheet
+`precious_metals`: `instrument_id` (an instrument of the separate layer),
+`product`, `pieces`, `gross_weight_g`, `fineness` (0 to 1), `custody`,
+`in_financial_system` (`yes` or `no`), `jurisdiction` (a country code of two
+capitals). Sheet `accounts`: `account`, `in_financial_system`,
+`jurisdiction`, with exactly one row, for `Trading 212`. Every cell is required.
+
 ## 4. Structure
 
 ```
@@ -225,10 +243,11 @@ src/portfolio_analysis/
   check.py                 checks behind `portfolio check`
   data/                    Yahoo, ECB (FX, €STR), Eurostat (HICP), FRED; quality checks;
                            EUR conversion; proxy splicing
-  model/                   backtest, performance, risk, scenarios
+  model/                   backtest, performance, risk, scenarios; the separate layer (gold)
   live/                    broker export, positions, cash, valuation, TWR and
                            MWR, reconciliation, comparisons, monthly report
   export/                  Power BI star schema, price list
+  balance.py               local balance sheet with physical gold (private)
   sql/                     DuckDB data-quality queries
   pipeline.py              stages, run manifest
   cli.py                   `portfolio` commands
@@ -250,12 +269,14 @@ tests/                     unit, golden and end-to-end tests
 3. Model → backtest returns, pie returns, performance tables, real returns.
 4. Risk → correlation, real-rate sensitivity, VaR/ES and backtest, risk
    contribution, stress tests, currency risk, scenarios, Taiwan shock.
+   Then the separate layer (D39): gold's performance, correlations, real-rate
+   sensitivity, factor betas, scenarios and stress windows.
    Stages 3 and 4 write to `data/processed/model/`: the 16 tables of notebooks
-   04 and 05 in the form they stored them, and the values they only displayed
-   (D26).
+   04 and 05 in the form they stored them, the values they only displayed
+   (D26) and the seven tables of the separate layer.
 5. Export → `output/powerbi/*.parquet`: the 18 tables of version 1.0 (same
-   schema) and the tables added after it (D33). The price list is a separate
-   command (section 5).
+   schema) and the tables added after it (D33, D39). The price list and the
+   balance sheet are separate commands (section 5).
 
 `portfolio run` computes stages 3 to 5 in memory and writes market/, model/
 and output/powerbi/ only when no stage fails; each folder is replaced as a
@@ -311,7 +332,11 @@ whole and carries a run.json naming the run. The tables of version 1.0 in
   date, as for `portfolio live`). A date before the first portfolio version
   is refused, because the pie of each holding comes from the version valid on
   the date. The About sheet and the manifest name the run that wrote the
-  market data.
+  market data. Gold is listed as the separate layer, priced per gram.
+- `portfolio balance --date YYYY-MM-DD`: the local balance sheet on a
+  measurement date (D40), in `output/balance/<date>/balance.xlsx`. It needs
+  the final live results of that date and `data/raw/balance.xlsx`; it prints
+  only the checks and where the file was written, no shares or amounts.
 
 Every command says what it did and where the results are.
 
@@ -430,8 +455,8 @@ source, valuation time, costs and custody. Known points:
   contain nothing about the total balance sheet by default (D4).
 - New exposure views: inside or outside the financial system, and by
   jurisdiction.
-- Physical gold first: decided in D35 to D38, built after the report of
-  December 2026.
+- Physical gold first: decided in D35 to D38, built with D39 and D40 on a
+  branch that is merged after the report of December 2026.
 
 ## 9. Build order
 
@@ -481,9 +506,10 @@ when reported numbers are affected → Cas approves → commit by file name.
    re-exported moved functions for the old notebooks. With D33, the block
    correlation of the report comes from the export instead of a number typed in.
 
-Later, each with its own design step: other asset classes (gold first), live
-pages in Power BI, a monitor for the thesis signals, the Trading 212 API with a
-read-only key that is never committed, scheduled runs.
+Later, each with its own design step: other asset classes (gold first: D35 to
+D40), the visual and interactive layer in three phases (D41: private cockpit,
+public site, larger functions such as a monitor for the thesis signals), the
+Trading 212 API with a read-only key that is never committed, scheduled runs.
 
 ## 10. Open points
 

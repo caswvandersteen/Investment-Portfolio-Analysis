@@ -16,11 +16,16 @@ import pytest
 from portfolio_analysis import pipeline
 from portfolio_analysis.cli import main
 from portfolio_analysis.export.powerbi import ADDED_TABLES, TABLES, V1_TABLES, build_added, build_powerbi
+from portfolio_analysis.model.layer_stage import COLUMNS as LAYER_COLUMNS
+from portfolio_analysis.model.layer_stage import LAYER_TABLES
 from portfolio_analysis.model.risk_stage import EXTRA_TABLES
 from portfolio_analysis.model.risk_stage import TABLES as RISK_TABLES
 from test_market import (NOW, BASELINE, BASELINE_AS_OF, REFERENCE_DIR, baseline_reference, cfg, config_without_live,  # noqa: F401  (fixtures)
                          fake_sources, reference_without_live)
 from test_model import NB04_TABLES
+
+
+NO_LAYERS = {name: pd.DataFrame(columns=columns) for name, columns in LAYER_COLUMNS.items()}
 
 
 def baseline_table(folder: str, name: str) -> pd.DataFrame:
@@ -85,9 +90,9 @@ def test_block_correlation_is_that_of_the_weekly_blocks_the_chart_draws(cfg, ana
 ])
 def test_block_correlation_that_cannot_be_drawn_stops_the_export(change, message):
     good = pd.DataFrame({"period": ["full period", "2019-2021"], "correlation": [0.63, 0.7]})
-    assert list(build_added({"block_correlation": good})) == ADDED_TABLES
+    assert list(build_added({"block_correlation": good}, NO_LAYERS)) == ADDED_TABLES
     with pytest.raises(AssertionError, match=message):
-        build_added({"block_correlation": change(good)})
+        build_added({"block_correlation": change(good)}, NO_LAYERS)
 
 
 # ---------------------------------------------------------------------------- writing
@@ -95,7 +100,7 @@ def test_block_correlation_that_cannot_be_drawn_stops_the_export(change, message
 def test_written_tables_read_back_equal(analysis, tmp_path):
     outputs = pipeline.write_analysis(analysis, tmp_path / "model", tmp_path / "powerbi", {"run": "test"})
     names = {p.name for p in (tmp_path / "model").iterdir()}
-    assert names == {f"{n}.parquet" for n in [*NB04_TABLES, *RISK_TABLES, "real_returns_subperiods", *EXTRA_TABLES]} | {"run.json"}
+    assert names == {f"{n}.parquet" for n in [*NB04_TABLES, *RISK_TABLES, "real_returns_subperiods", *EXTRA_TABLES, *LAYER_TABLES]} | {"run.json"}
     assert {p.name for p in (tmp_path / "powerbi").iterdir()} == {f"{n}.parquet" for n in TABLES} | {"run.json"}
     assert len(outputs) == len(names) + len(TABLES) + 1
     for name in NB04_TABLES + RISK_TABLES:  # the form notebooks 04 and 05 wrote, so the new notebooks read what the old ones did
@@ -156,11 +161,11 @@ def test_cli_run_writes_everything(run_args, tmp_path, capsys):
     assert "Result: OK, 1 warning. Written: market data to" in out and f"{len(TABLES)} Power BI tables" in out
     assert "Portfolio (monthly rebalanced):" in out and "Real returns up to 2025-12" in out
     assert len(list((tmp_path / "processed" / "market").glob("*.parquet"))) == len(pipeline.MARKET_FILES)
-    assert len(list((tmp_path / "processed" / "model").glob("*.parquet"))) == len(NB04_TABLES) + len(RISK_TABLES) + 1 + len(EXTRA_TABLES)
+    assert len(list((tmp_path / "processed" / "model").glob("*.parquet"))) == len(NB04_TABLES) + len(RISK_TABLES) + 1 + len(EXTRA_TABLES) + len(LAYER_TABLES)
     assert len(list((tmp_path / "powerbi").glob("*.parquet"))) == len(TABLES)
     m = manifest(tmp_path)
     assert m["result"] == "ok" and m["command"] == "portfolio run --offline 20261129-2100"
-    assert len(m["outputs_sha256"]) == len(pipeline.MARKET_FILES) + len(NB04_TABLES) + len(RISK_TABLES) + 1 + len(EXTRA_TABLES) + len(TABLES) + 3
+    assert len(m["outputs_sha256"]) == len(pipeline.MARKET_FILES) + len(NB04_TABLES) + len(RISK_TABLES) + 1 + len(EXTRA_TABLES) + len(LAYER_TABLES) + len(TABLES) + 3
     run_info = json.loads((tmp_path / "powerbi" / "run.json").read_text(encoding="utf-8"))
     assert run_info["raw_folder"].endswith("20261129-2100") and run_info["as_of"] == "2026-11-29"
 

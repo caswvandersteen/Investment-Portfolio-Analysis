@@ -15,9 +15,13 @@ portfolio against rules fixed in advance.
 
 ## Scope
 
-This repository covers the equity portfolio only, which is one part of my
-total balance sheet. Physical gold and silver and self-custodied bitcoin are
-out of scope for now; the configuration is prepared for other asset classes.
+This repository covers the equity portfolio, which is one part of my total
+balance sheet. Physical gold is analysed as a separate layer next to it: its
+market series is compared with the two blocks, the real interest rate and the
+scenarios, but it is not part of the model portfolio, the backtest or the live
+record. Its holding and its share of my wealth stay on my own computer.
+Silver and self-custodied bitcoin are out of scope for now; the configuration
+is prepared for other asset classes.
 Everything before 31 October 2026, the inception of the live record, is a
 backtest of today's selection and contains hindsight. The first live
 measurement date was 30 November 2026.
@@ -35,10 +39,11 @@ published.
 | `portfolio run` | Market data, model analysis, risk analysis and the Power BI export in one run. Results are written only when no stage fails, and each output folder is replaced as a whole. |
 | `portfolio live --date YYYY-MM-DD` | The live measurement up to a month-end, from the broker export and the values recorded in the app; writes the monthly report to [`docs/live/`](docs/live/). Refuses to run on uncommitted changes. |
 | `portfolio pricelist --date YYYY-MM-DD` | Closing prices and ECB rates on a date, as a reference spreadsheet. |
+| `portfolio balance --date YYYY-MM-DD` | The balance sheet on a measurement date, with the physical gold: by asset class, currency (gold as XAU), inside or outside the financial system and jurisdiction. Written locally only, never published. |
 
 `--offline YYYYMMDD-HHMM` makes `data` and `run` use a stored raw download
 instead of the network, so a run can be repeated on exactly the same data.
-`data`, `run`, `live` and `pricelist` write a run manifest to `output/runs/`
+`data`, `run`, `live`, `pricelist` and `balance` write a run manifest to `output/runs/`
 with the git commit, a hash of each input file, the last date of each data
 source and the result of every check.
 

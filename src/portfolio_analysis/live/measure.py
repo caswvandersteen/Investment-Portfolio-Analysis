@@ -113,7 +113,9 @@ def build_ledger(snapshot: pd.DataFrame, transactions: pd.DataFrame, instruments
     """
     start = rules.inception_start()
     tx = transactions[(transactions["time"] >= start) & (transactions["date"] <= pd.Timestamp(until))].copy()
-    tx["instrument_id"] = tx["ISIN"].map(dict(zip(instruments["isin"], instruments["instrument_id"])))
+    # Only instruments with an ISIN: physical gold has none (D35), and an empty key would match the rows without one
+    with_isin = instruments.dropna(subset=["isin"])
+    tx["instrument_id"] = tx["ISIN"].map(dict(zip(with_isin["isin"], with_isin["instrument_id"])))
 
     trades = tx[tx["category"].isin(TRADES)]
     unknown = sorted(set(trades.loc[trades["instrument_id"].isna(), "ISIN"]))

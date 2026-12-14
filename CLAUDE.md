@@ -44,7 +44,7 @@ the step I asked for.
 - Tests: `python -m pytest` (all must pass before a change is done).
 - The package `src/portfolio_analysis` is installed in editable mode
   (`pip install -e .`), with the `portfolio` command: `check`, `data`, `run`,
-  `live` and `pricelist` (`docs/tool_design.md`, section 5).
+  `live`, `pricelist` and `balance` (`docs/tool_design.md`, section 5).
 - Power BI Desktop is in Dutch: use Dutch menu names when you give me steps.
 
 ## Repository layout
@@ -60,11 +60,12 @@ the step I asked for.
   in the frozen baseline.
 - `data/reference/` – price overrides, live corrections, reconciliation notes
   (tracked; never amounts or quantities).
-- `data/raw/` – the workbook and, in `data/raw/live/`, the broker exports
-  (`t212/`), the quantity snapshot `quantities_20261127.xlsx` and the recorded
-  app values `pie_values.xlsx` (**never tracked**).
+- `data/raw/` – the workbook, the physical gold holding `balance.xlsx` (D40)
+  and, in `data/raw/live/`, the broker exports (`t212/`), the quantity snapshot
+  `quantities_20261127.xlsx` and the recorded app values `pie_values.xlsx`
+  (**never tracked**).
 - `data/processed/`, `output/` – derived data, raw downloads, baselines, run
-  manifests, live results, price lists (**never tracked**). The workbook is not
+  manifests, live results, price lists, balance sheets (**never tracked**). The workbook is not
   an input; its price sheet and return archive stopped on 31 October 2026 (D30).
 - `powerbi/` – Power BI project (`.pbip`, model as TMDL, no data cache).
 - `docs/` – `measurement_rules.md`, `tool_design.md`, monthly live reports in

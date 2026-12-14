@@ -6,9 +6,11 @@ comes from config/: the blocks from portfolio.yaml, the price symbols from
 instruments.csv (the notebook read data/reference/yahoo_symbols.csv) and the
 labels from the display section of analysis.yaml.
 
-Tables added after version 1.0 (ADDED_TABLES, D33) pass on values the risk stage
-already calculates, so that the report shows no number typed in by hand. They
-are not part of the frozen baseline and are tested against the risk stage.
+Tables added after version 1.0 (ADDED_TABLES) are not part of the frozen
+baseline. fact_block_correlation (D33) passes on a value the risk stage already
+calculates, so that the report shows no number typed in by hand; it is tested
+against the risk stage. The fact_layer_* tables pass on the analyses of the
+separate layer (D35, model/layer_stage.py): market series only, no holding (D36).
 
 The input is the tables of the model and risk stages in the form notebooks 04
 and 05 stored them, so the export can be checked on the frozen baseline.
@@ -19,11 +21,14 @@ import pandas as pd
 
 from ..config import ECON_COLUMNS, Config, build_holdings
 from ..model.analysis import SERIES
+from ..model.layer_stage import COLUMNS as LAYER_COLUMNS
+from ..model.layer_stage import LAYER_TABLES
 
 V1_TABLES = ["dim_pie", "dim_holding", "holding_currency", "fact_returns", "dim_series", "dim_date", "fact_performance",
              "fact_pie_performance", "fact_real_returns", "fact_correlation", "fact_rolling", "fact_var", "fact_var_backtest",
              "fact_risk_contribution", "fact_stress", "fact_scenarios", "fact_factor_betas", "fact_taiwan"]
-ADDED_TABLES = ["fact_block_correlation"]
+LAYER_EXPORTS = {f"fact_{name}": name for name in LAYER_TABLES}  # the separate layer (D35)
+ADDED_TABLES = ["fact_block_correlation", *LAYER_EXPORTS]
 TABLES = V1_TABLES + ADDED_TABLES
 
 METRIC_COLUMNS = ["ann_return", "ann_vol", "sharpe", "sortino", "max_drawdown", "beta", "tracking_error", "information_ratio"]
@@ -145,17 +150,26 @@ def build_powerbi(cfg: Config, model_tables: dict[str, pd.DataFrame], risk_table
     return exports
 
 
-def build_added(risk_extras: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
-    """The tables added after version 1.0 (D33), from values the risk stage already calculates.
+def build_added(risk_extras: dict[str, pd.DataFrame], layer_tables: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
+    """The tables added after version 1.0.
 
-    fact_block_correlation: the weekly correlation of block A with block B over
-    the full period and each sub-period, unchanged; the report draws the
+    fact_block_correlation (D33): the weekly correlation of block A with block B
+    over the full period and each sub-period, unchanged; the report draws the
     full-period value as its reference line instead of a number typed in by hand.
+    fact_layer_* (D35): the tables of the layer stage, unchanged. Their columns
+    hold returns, correlations, coefficients and counts of weeks only (D36).
     """
     block_correlation = risk_extras["block_correlation"]
     assert list(block_correlation.columns) == ["period", "correlation"], "block_correlation has other columns than expected"
     assert (block_correlation["period"] == "full period").sum() == 1, "block_correlation needs exactly one 'full period' row"
     assert block_correlation["correlation"].between(-1, 1).all(), "a block correlation is empty or outside [-1, 1]"
     added = {"fact_block_correlation": block_correlation.reset_index(drop=True)}
+    assert set(layer_tables) == set(LAYER_TABLES), f"the layer stage made {sorted(layer_tables)}, expected {LAYER_TABLES}"
+    for export, name in LAYER_EXPORTS.items():
+        table = layer_tables[name]
+        assert list(table.columns) == LAYER_COLUMNS[name], f"{name} has other columns than expected"
+        added[export] = table.reset_index(drop=True)
+    correlations = added["fact_layer_correlation"]["correlation"]
+    assert correlations.between(-1, 1).all(), "a correlation of the separate layer is empty or outside [-1, 1]"
     assert list(added) == ADDED_TABLES
     return added

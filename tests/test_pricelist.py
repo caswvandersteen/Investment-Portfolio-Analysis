@@ -2,8 +2,8 @@
 
 Instruments: MSFT (USD), RIO (London, in pence), IUSS (valued at its Xetra
 listing IUSS.DE in EUR), ASSA B (held on Gettex, which is not on Yahoo, so
-priced on Stockholm in SEK; not in the portfolio version) and three
-benchmarks. USD = 1.25, GBP = 0.80 and SEK = 11.00 per EUR. MSFT closes at
+priced on Stockholm in SEK; not in the portfolio version), physical gold (the
+separate layer, priced per gram by Xetra-Gold in EUR) and three benchmarks. USD = 1.25, GBP = 0.80 and SEK = 11.00 per EUR. MSFT closes at
 100 USD and at 110 USD from 27 November.
 """
 
@@ -22,7 +22,7 @@ from portfolio_analysis.live import rules
 from portfolio_analysis.live.measure import Market, MeasureError, valuation_symbols
 
 ROOT = Path(__file__).resolve().parents[1]
-IDS = ["MSFT", "RIO", "IUSS", "ASSA B", "IWDA", "CMOD", "EIMI"]
+IDS = ["MSFT", "RIO", "IUSS", "ASSA B", "IWDA", "CMOD", "EIMI", "GOLD"]
 
 
 @pytest.fixture(scope="module")
@@ -56,6 +56,12 @@ def market(cfg, downloaded_at="2026-11-30 23:30", end="2026-11-30") -> Market:
     fx["USD"], fx["GBP"], fx["SEK"] = 1.25, 0.80, 11.0
     return Market(close=close, fx=fx, returns_total=pd.DataFrame(index=days),
                   downloaded_at=pd.Timestamp(downloaded_at, tz=rules.TIMEZONE), raw_folder="20261130-2330")
+
+
+def test_gold_is_listed_as_the_separate_layer(cfg):
+    gold = row(build_pricelist(cfg, market(cfg), dt.date(2026, 11, 30)), "GOLD")
+    assert gold["pie"] == "Separate layer" and gold["note"] == "price per gram" and gold["role"] == "separate_layer"
+    assert gold["symbol"] == "4GLD.DE" and gold["currency"] == "EUR" and gold["price_eur"] == 20.0
 
 
 def row(pl, instrument_id):
@@ -205,7 +211,7 @@ def test_command(cfg, tmp_path, monkeypatch, capsys):
 
     assert cli.main(args + ["--date", "2026-11-30"]) == 0
     out = capsys.readouterr().out
-    assert "7 prices; price dates: 2026-11-30 (7)" in out and "another listing than the one held (not on Yahoo): ASSA B" in out
+    assert "8 prices; price dates: 2026-11-30 (8)" in out and "another listing than the one held (not on Yahoo): ASSA B\n" in out
     assert "Result: OK" in out and (tmp_path / "out" / "2026-11-30.xlsx").exists()
 
     assert cli.main(args + ["--date", "2026-12-31"]) == 1

@@ -155,7 +155,54 @@ def test_prepared_column_must_stay_empty(config_copy):
     buf = io.StringIO()
     csv.writer(buf, lineterminator="\n").writerows(rows)
     path.write_text(buf.getvalue(), encoding="utf-8", newline="\n")
-    assert_reported(config_copy, "custody is prepared for other asset classes")
+    assert_reported(config_copy, "custody must be empty: custody is per product and kept locally")
+
+
+# ---------------------------------------------------------------------------- the separate layer (gold, D35 to D38)
+
+@pytest.mark.parametrize("instrument_id, column, value, text", [
+    ("GOLD", "isin", "DE000A0S9GB0", "isin must be empty for the separate layer (physical metal has no ISIN"),
+    ("GOLD", "asset_class", "fund", "role separate_layer goes with asset_class ['precious_metal'] and only with it"),
+    ("V", "asset_class", "precious_metal", "role separate_layer goes with asset_class ['precious_metal'] and only with it"),
+    ("GOLD", "unit", "", "unit is empty; asset_class precious_metal needs one of ['gram']"),
+    ("GOLD", "unit", "ounce", "unit 'ounce' is not one of ['gram']"),
+    ("V", "unit", "gram", "unit must be empty for asset_class equity"),
+    ("GOLD", "econ_xau", "0.0", "currency split sums to 0.000000 (expected 1)"),
+    ("GOLD", "econ_xau", "", "currency split is incomplete: ['econ_xau'] empty"),
+    ("GOLD", "jurisdiction", "NL", "jurisdiction must be empty: custody is per product and kept locally"),
+    ("GOLD", "series_type", "alt_listing", "series_type must be listing for the separate layer"),
+    ("GOLD", "taiwan_blockade", "-0.1", "taiwan_blockade must be empty for the separate layer"),
+    ("GOLD", "category", "", "(GOLD): category is empty"),
+    ("V", "econ_xau", "", "currency split is incomplete: ['econ_xau'] empty"),
+    ("IWDA", "econ_xau", "0.0", "['econ_xau'] must be empty for a benchmark"),
+])
+def test_separate_layer_mistakes(config_copy, instrument_id, column, value, text):
+    set_cell(config_copy, instrument_id, column, value)
+    assert_reported(config_copy, text)
+
+
+def test_gold_split_in_another_currency_is_reported(config_copy):
+    set_cell(config_copy, "GOLD", "econ_xau", "0.0")
+    set_cell(config_copy, "GOLD", "econ_usd", "1.0")
+    assert_reported(config_copy, "a precious metal counts as its own currency (D38)")
+
+
+def test_holding_with_a_metal_share_is_reported(config_copy):
+    set_cell(config_copy, "V", "econ_usd", "0.5")
+    set_cell(config_copy, "V", "econ_xau", "0.5")
+    assert_reported(config_copy, "['econ_xau'] must be 0 for a holding")
+
+
+def test_gold_can_never_be_a_holding_or_benchmark_component(config_copy):
+    edit(config_copy / "config" / "portfolio.yaml", '"V":', '"GOLD":')
+    assert_reported(config_copy, "GOLD has role separate_layer in instruments.csv, not holding")
+    edit(config_copy / "config" / "portfolio.yaml", '"IWQU": 1.0', '"GOLD": 1.0')
+    assert_reported(config_copy, "benchmark component GOLD has role separate_layer")
+
+
+def test_check_names_the_separate_layer(capsys):
+    assert main(["check", "--config-dir", str(CONFIG_DIR), "--reference-dir", str(REFERENCE_DIR)]) == 0
+    assert "55 holdings; separate layer: GOLD." in capsys.readouterr().out
 
 
 # ---------------------------------------------------------------------------- portfolio.yaml

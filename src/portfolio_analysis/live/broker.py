@@ -188,7 +188,8 @@ def check_listing_currency(transactions: pd.DataFrame, holdings: pd.DataFrame) -
     traded = traded.drop_duplicates().rename(columns={"ISIN": "isin", "Currency (Price / share)": "trade_currency"})
     traded["trade_currency"] = traded["trade_currency"].replace(CURRENCY_ALIASES)
 
-    merged = traded.merge(holdings[["isin", "ticker", "listing_currency"]], on="isin", how="left")
+    # Only instruments with an ISIN: pandas joins empty keys to each other, and physical gold has none (D35)
+    merged = traded.merge(holdings.dropna(subset=["isin"])[["isin", "ticker", "listing_currency"]], on="isin", how="left")
     mismatch = merged["listing_currency"].isna() | (
         merged["trade_currency"].map(_pounds) != merged["listing_currency"].fillna("").map(_pounds))
     return merged.loc[mismatch].reset_index(drop=True)

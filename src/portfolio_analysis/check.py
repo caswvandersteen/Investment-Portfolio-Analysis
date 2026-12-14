@@ -22,6 +22,7 @@ import pandas as pd
 from .config import (
     ECON_COLUMNS,
     LIVE_INCEPTION,
+    METAL_ECON_COLUMNS,
     NUMBER,
     Config,
     ConfigError,
@@ -31,14 +32,17 @@ from .config import (
     looks_like_amount,
 )
 
-ROLES = {"holding", "benchmark"}  # a proxy is not a row of its own: proxy_symbol and proxy_currency on the row it stands in for
-ASSET_CLASSES = {"equity", "fund"}  # other asset classes are prepared in the schema, not built yet
-TYPE_CLASS = {"Aandeel": "equity", "ETF": "fund"}  # instrument_type (workbook Type) -> asset_class
+ROLES = {"holding", "benchmark", "separate_layer"}  # a proxy is not a row of its own: proxy_symbol and proxy_currency on the row it stands in for
+ASSET_CLASSES = {"equity", "fund", "precious_metal"}  # silver, bitcoin, bonds and cash are prepared in the schema, not built yet
+TYPE_CLASS = {"Aandeel": "equity", "ETF": "fund", "Edelmetaal": "precious_metal"}  # instrument_type (workbook Type) -> asset_class
+LAYER_CLASSES = {"precious_metal"}  # the asset classes of the separate layer (D35); only they have that role
+UNITS = {"precious_metal": {"gram"}}  # the unit a price is quoted per; empty for the other classes
 PRICE_SOURCES = {"yahoo"}
 SERIES_TYPES = {"listing", "alt_listing"}
 TAIWAN_SOURCES = {"explicit", "default_v1"}
 TAIWAN_DEFAULT_V1 = (-0.06, -0.12)  # the notebook default of version 1, written out per position
-PREPARED_COLUMNS = ["unit", "custody", "in_financial_system", "jurisdiction"]
+PREPARED_COLUMNS = ["custody", "in_financial_system", "jurisdiction"]  # per product, kept locally (D36, D38)
+LAYER_EMPTY_COLUMNS = ["isin", "proxy_symbol", "taiwan_blockade", "taiwan_invasion", "taiwan_source", "dividend_yield", "score", "rating"]
 HOLDING_TEXT_COLUMNS = ["name", "instrument_type", "category", "model", "country", "exchange", "listing_currency", "rating", "rationale"]
 SCENARIO_FACTORS = {"world equity (USD)", "real yield (pp)", "USD", "commodities (USD)"}
 CURRENCY = re.compile(r"^(?:[A-Z]{3}|GBp)$")
@@ -176,11 +180,24 @@ def _check_instruments(inst: pd.DataFrame, tol: float, out: Collector) -> None:
         _check_live_symbol(row, loc, out)
         for col in PREPARED_COLUMNS:
             if pd.notna(row[col]):
-                out.error(loc, f"{col} is prepared for other asset classes and must be empty for now")
+                out.error(loc, f"{col} must be empty: custody is per product and kept locally in data/raw/ (D36, D38)")
+        units = UNITS.get(row["asset_class"])
+        if units is None and pd.notna(row["unit"]):
+            out.error(loc, f"unit must be empty for asset_class {row['asset_class']}")
+        elif units is not None and (pd.isna(row["unit"]) or row["unit"] not in units):
+            found = "is empty" if pd.isna(row["unit"]) else f"{row['unit']!r} is not one of {sorted(units)}"
+            out.error(loc, f"unit {found}; asset_class {row['asset_class']} needs one of {sorted(units)} (the unit its price is quoted per)")
         if pd.notna(row["ter"]) and not 0 <= row["ter"] <= 0.05:
             out.error(loc, f"ter {row['ter']} is outside 0 to 0.05")
+        if (row["instrument_role"] == "separate_layer") != (row["asset_class"] in LAYER_CLASSES):
+            out.error(loc, f"role separate_layer goes with asset_class {sorted(LAYER_CLASSES)} and only with it (D35); "
+                           f"found {row['instrument_role']} and {row['asset_class']}")
         if row["instrument_role"] == "holding":
             _check_holding_row(row, loc, tol, out)
+        elif row["instrument_role"] == "separate_layer":
+            _check_layer_row(row, loc, tol, out)
+        elif row["instrument_role"] == "benchmark" and row[METAL_ECON_COLUMNS].notna().any():
+            out.error(loc, f"{METAL_ECON_COLUMNS} must be empty for a benchmark")
 
 
 def same_currency(a: str, b: str) -> bool:
@@ -215,18 +232,42 @@ def known_symbols(inst: pd.DataFrame) -> set[str]:
     return set(inst["price_symbol"].dropna()) | set(inst["proxy_symbol"].dropna()) | set(inst["live_symbol"].dropna())
 
 
+def _check_currency_split(row, loc: str, tol: float, out: Collector) -> pd.Series | None:
+    """The currency split including the metal columns: complete, every share in 0 to 1, summing to 1."""
+    econ = row[ECON_COLUMNS + METAL_ECON_COLUMNS].astype("float64")
+    if econ.isna().any():
+        out.error(loc, f"currency split is incomplete: {list(econ.index[econ.isna()])} empty")
+        return None
+    if ((econ < 0) | (econ > 1)).any():
+        out.error(loc, "currency split has a share outside 0 to 1")
+    if abs(econ.sum() - 1) >= tol:
+        out.error(loc, f"currency split sums to {econ.sum():.6f} (expected 1)")
+    return econ
+
+
+def _check_layer_row(row, loc: str, tol: float, out: Collector) -> None:
+    """An instrument of the separate layer (D35): a market series with its own currency, never a position or benchmark."""
+    for col in ["name", "instrument_type", "category"]:
+        if pd.isna(row[col]):
+            out.error(loc, f"{col} is empty")
+    for col in LAYER_EMPTY_COLUMNS:
+        if pd.notna(row[col]):
+            reason = (" (physical metal has no ISIN; one would match trades in the broker export)" if col == "isin" else "")
+            out.error(loc, f"{col} must be empty for the separate layer{reason}")
+    if row["series_type"] != "listing":
+        out.error(loc, "series_type must be listing for the separate layer")
+    econ = _check_currency_split(row, loc, tol, out)
+    if econ is not None and abs(econ[METAL_ECON_COLUMNS].sum() - 1) >= tol:
+        out.error(loc, f"a precious metal counts as its own currency (D38): its split must be entirely in {METAL_ECON_COLUMNS}")
+
+
 def _check_holding_row(row, loc: str, tol: float, out: Collector) -> None:
     for col in HOLDING_TEXT_COLUMNS:
         if pd.isna(row[col]):
             out.error(loc, f"{col} is empty")
-    econ = row[ECON_COLUMNS].astype("float64")
-    if econ.isna().any():
-        out.error(loc, f"currency split is incomplete: {list(econ.index[econ.isna()])} empty")
-    else:
-        if ((econ < 0) | (econ > 1)).any():
-            out.error(loc, "currency split has a share outside 0 to 1")
-        if abs(econ.sum() - 1) >= tol:
-            out.error(loc, f"currency split sums to {econ.sum():.6f} (expected 1)")
+    econ = _check_currency_split(row, loc, tol, out)
+    if econ is not None and econ[METAL_ECON_COLUMNS].sum() != 0:
+        out.error(loc, f"{METAL_ECON_COLUMNS} must be 0 for a holding")
     blockade, invasion = row["taiwan_blockade"], row["taiwan_invasion"]
     if pd.isna(blockade) or pd.isna(invasion):
         out.error(loc, "Taiwan values are empty (taiwan_blockade and taiwan_invasion are required for every holding)")

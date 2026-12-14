@@ -75,3 +75,15 @@ def test_listing_currency_check_maps_gbx_to_gbp_pence(export_file):
     holdings.loc[1, "listing_currency"] = "EUR"
     mismatch = check_listing_currency(df, holdings)
     assert mismatch["ticker"].tolist() == ["BBB"]
+
+
+def test_an_instrument_without_isin_never_matches_a_trade_without_one(export_file):
+    # Physical gold has no ISIN (D35); pandas joins empty keys to each other, so it must be left out of the match
+    df = read_t212_export(export_file)
+    holdings = pd.DataFrame({"isin": ["US0000000001", "IE0000000002", None], "ticker": ["AAA", "BBB", "GOLD"],
+                             "listing_currency": ["USD", "GBp", "EUR"]})
+    assert check_listing_currency(df, holdings).empty
+    buy = df.index[df["category"] == "buy"][0]
+    df.loc[buy, "ISIN"] = None
+    mismatch = check_listing_currency(df, holdings)
+    assert len(mismatch) == 1 and pd.isna(mismatch["ticker"].iloc[0]) and pd.isna(mismatch["listing_currency"].iloc[0])
