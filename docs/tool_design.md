@@ -345,8 +345,9 @@ whole and carries a run.json naming the run. The tables of version 1.0 in
   outputs of the folder given with `--project-dir` (default: the current
   folder). It starts Streamlit on localhost only, headless and without usage
   statistics, and writes no files and no run manifest. Pages: overview, live
-  record, data and checks (model analysis, the separate layer and the balance
-  sheet follow). For it, `portfolio live` also writes `report.json` (the data
+  record, data and checks; model analysis (the backtest, with the growth and
+  drawdown series of the export and the inception marked, rules section 7),
+  the separate layer and the balance sheet. For it, `portfolio live` also writes `report.json` (the data
   the report is built from) and `position_weights.parquet` to
   `output/live/<date>/`: the weight of each position in its pie and in the
   portfolio (D43).

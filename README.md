@@ -40,7 +40,7 @@ published.
 | `portfolio live --date YYYY-MM-DD` | The live measurement up to a month-end, from the broker export and the values recorded in the app; writes the monthly report to [`docs/live/`](docs/live/). Refuses to run on uncommitted changes. |
 | `portfolio pricelist --date YYYY-MM-DD` | Closing prices and ECB rates on a date, as a reference spreadsheet. |
 | `portfolio balance --date YYYY-MM-DD` | The balance sheet on a measurement date, with the physical gold: by asset class, currency (gold as XAU), inside or outside the financial system and jurisdiction. Written locally only, never published. |
-| `portfolio cockpit` | A private dashboard in the browser on the outputs of the other commands: the latest measurement, the live record with pie and position weights, runs and checks. It runs on this computer only (localhost), reads and never writes, and names the run each number comes from. |
+| `portfolio cockpit` | A private dashboard in the browser on the outputs of the other commands: the latest measurement, the live record with pie and position weights, runs and checks, the model analysis (backtest), the gold layer and the balance sheet. It runs on this computer only (localhost), reads and never writes, and names the run each number comes from. |
 
 `--offline YYYYMMDD-HHMM` makes `data` and `run` use a stored raw download
 instead of the network, so a run can be repeated on exactly the same data.

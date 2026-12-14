@@ -94,3 +94,81 @@ def position_deviation(weights: pd.DataFrame, pie: str, column: str = "deviation
     fig.update_yaxes(autorange="reversed")
     fig.update_layout(showlegend=False, hovermode="closest")
     return fig
+
+
+# ---------------------------------------------------------------------------- backtest (model analysis, the separate layer)
+
+# Fixed style per series of the backtest (colour follows the entity, never the selection): the model portfolio in the
+# colour it has in the live charts, the main benchmark likewise, MSCI World as a neutral reference. The other series
+# (buy-and-hold, blocks, pies) take a colour and dash by their place in the export, so a series keeps its style
+# whatever else is selected.
+SERIES_STYLES = {"Portfolio (monthly rebalanced)": (MODEL, "solid"), "Portfolio (buy-and-hold)": (MODEL, "dot"),
+                 "Main benchmark (monthly)": (BENCHMARK, "solid"), "MSCI World (IWDA)": (NEUTRAL, "solid")}
+MORE_COLOURS = ["#257de0", "#f2a600", "#ee7fac", "#6a4ce2", "#ec4647"]
+
+
+def _style(series: str, order: list[str]) -> tuple[str, str]:
+    if series in SERIES_STYLES:
+        return SERIES_STYLES[series]
+    others = [s for s in order if s not in SERIES_STYLES]
+    i = others.index(series)
+    return MORE_COLOURS[i % len(MORE_COLOURS)], ["solid", "dash"][i // len(MORE_COLOURS) % 2]
+
+
+def _mark_inception(fig: go.Figure) -> None:
+    """Rules section 7: the inception of the live record is marked on every backtest chart over time."""
+    x = pd.Timestamp(rules.INCEPTION)
+    fig.add_shape(type="line", x0=x, x1=x, y0=0, y1=1, yref="paper", line={"color": NEUTRAL, "width": 1, "dash": "dash"})
+    fig.add_annotation(x=x, y=1, yref="paper", text="live record starts here; these lines stay the backtest",
+                       showarrow=False, xanchor="right", yanchor="bottom", font={"size": 11, "color": NEUTRAL})
+
+
+def _lines(frame: pd.DataFrame, series: list[str], column: str, title: str, y_format: str, value_column="series") -> go.Figure:
+    unknown = sorted(set(series) - set(frame[value_column]))
+    assert not unknown, f"no {column} for {unknown}"
+    fig = _figure(BACKTEST, title, y_format)
+    order = list(dict.fromkeys(frame[value_column]))  # the order of the export, not of the selection
+    for s in series:
+        rows = frame[frame[value_column] == s]
+        colour, dash = _style(s, order)
+        fig.add_scatter(x=rows["date"], y=rows[column], name=s, mode="lines", line={"color": colour, "width": 2, "dash": dash})
+    _mark_inception(fig)
+    return fig
+
+
+def growth(returns: pd.DataFrame, series: list[str]) -> go.Figure:
+    """Growth of 1 euro in the backtest, as `portfolio run` exported it (fact_returns.growth)."""
+    return _lines(returns, series, "growth", "Backtest: growth of 1 euro (today's selection, with hindsight)", ".2f")
+
+
+def drawdown(returns: pd.DataFrame, series: list[str]) -> go.Figure:
+    """Drawdown from the previous peak in the backtest, as exported (fact_returns.drawdown)."""
+    return _lines(returns, series, "drawdown", "Backtest: drawdown from the previous peak", ".0%")
+
+
+def rolling(frame: pd.DataFrame, series: list[str], title: str, y_format: str = ".2f") -> go.Figure:
+    """A rolling measure over time (risk_rolling or layer_rolling: date, series, value); one unit per figure."""
+    return _lines(frame, series, "value", title, y_format)
+
+
+def scenario_bars(labels: list[str], values: list[float], title: str) -> go.Figure:
+    """One bar per scenario or window: the modelled or historical return, as given."""
+    fig = _figure(BACKTEST, title, None)
+    fig.add_bar(x=values, y=labels, orientation="h", marker_color=PORTFOLIO, hovertemplate="%{x:+.1%}<extra>%{y}</extra>")
+    fig.update_xaxes(tickformat="+.0%", zeroline=True, zerolinecolor=NEUTRAL)
+    fig.update_yaxes(autorange="reversed")
+    fig.update_layout(showlegend=False, hovermode="closest")
+    return fig
+
+
+# ---------------------------------------------------------------------------- balance sheet
+
+def balance_shares(view: pd.DataFrame, column: str, title: str) -> go.Figure:
+    """The share of each group in one view of the balance sheet, as `portfolio balance` wrote it (private)."""
+    fig = _figure(LIVE, title, None)
+    fig.add_bar(x=view["share"], y=view[column].astype(str), orientation="h", marker_color=PORTFOLIO,
+                hovertemplate="%{x:.1%}<extra>%{y}</extra>")
+    fig.update_xaxes(tickformat=".0%", rangemode="tozero")
+    fig.update_yaxes(autorange="reversed")
+    fig.update_layout(showlegend=False, hovermode="closest")
+    return fig

@@ -321,3 +321,275 @@ def test_live_page_with_a_pie_without_positions(project):
     at = page("live", p.root)
     at.selectbox[1].select("P2").run()
     assert not at.exception, at.exception
+
+
+# ---------------------------------------------------------------------------- part 2: model analysis, separate layer, balance sheet
+
+RUN = "20261201-231701"
+
+
+def write_model(root: Path, layer: bool = True, export_run: str = RUN) -> None:
+    """data/processed/model/ and output/powerbi/ of one `portfolio run`, with small tables of the right columns."""
+    model, powerbi = root / "data" / "processed" / "model", root / "output" / "powerbi"
+    model.mkdir(parents=True, exist_ok=True)
+    powerbi.mkdir(parents=True, exist_ok=True)
+    days = pd.date_range("2026-10-28", "2026-11-03", freq="B")
+    tables = {name: pd.DataFrame({"series": ["Portfolio"], "value": [0.1]}) for name in data.MODEL_TABLES}
+    # the tables the page formats, with the columns and labels the model stages write (model/analysis.py, risk_stage.py)
+    perf = {"start": ["2019-01-04"], "ann_return": [0.2], "ann_vol": [0.15], "sharpe": [1.1], "sortino": [1.5],
+            "max_drawdown": [-0.3], "beta": [0.9], "tracking_error": [0.05], "information_ratio": [0.4]}
+    tables["performance_full"] = pd.DataFrame({"series": ["Portfolio (monthly rebalanced)"], **perf})
+    tables["performance_subperiods"] = pd.DataFrame({"series": ["Portfolio (monthly rebalanced)"], "period": ["2022"], **perf})
+    tables["real_returns"] = pd.DataFrame({"series": ["Portfolio"], "nominal": [0.2], "inflation": [0.03], "real": [0.17]})
+    tables["risk_var_backtest"] = pd.DataFrame({"model": ["historical"], "days": [1500], "exceedances": [17], "rate": [0.0113],
+                                                "expected": [15.0], "kupiec_LR": [0.25]})
+    tables["risk_summary"] = pd.DataFrame({"measure": ["EWMA volatility for the next trading day (annualised)",
+                                                       "Effective USD exposure (regression coefficient)", "USD regression R2",
+                                                       "USD regression weeks", "Share without a modelled exchange rate (listing)"],
+                                           "value": [0.14, 0.3, 0.2, 400.0, 0.05]})
+    tables["risk_contribution"] = pd.DataFrame({"pie": ["Kwaliteit"], "capital weight": [0.2], "full period": [0.15], "2022": [0.1]})
+    tables["risk_real_rate"] = pd.DataFrame({"series": ["Portfolio"], "per +10bp (simple)": [-0.002], "t (simple)": [-2.0],
+                                             "per +10bp (market-controlled)": [-0.001], "t (controlled)": [-1.0],
+                                             "market beta": [0.9], "n_weeks": [400]})
+    tables["risk_factor_betas"] = pd.DataFrame({"pie": ["Kwaliteit"], "USD": [0.3], "R2": [0.5]})
+    tables["risk_scenarios"] = pd.DataFrame({"series": ["Block A", "Portfolio"], "Repression": [0.04, 0.05], "Discipline": [-0.03, -0.04]})
+    tables["risk_stress"] = pd.DataFrame({"series": ["Portfolio", "coverage at start"], "Covid crash": [-0.35, 0.9]})
+    tables["risk_rolling"] = pd.concat([pd.DataFrame({"date": days, "series": s, "value": v})
+                                        for s, v in [("vol Portfolio (3m)", 0.15), ("corr A-B (52w)", 0.4)]], ignore_index=True)
+    if layer:
+        tables.update({
+            "layer_performance": pd.DataFrame({"layer": ["GOLD"], "period": ["full period"], "ann_return": [0.14]}),
+            "layer_correlation": pd.DataFrame({"layer": ["GOLD"], "series": ["Block A"], "correlation": [0.16]}),
+            "layer_rolling": pd.DataFrame({"date": days, "layer": "GOLD", "series": "Block A", "value": 0.2}),
+            "layer_real_rate": pd.DataFrame({"layer": ["GOLD"], "per +10bp (simple)": [-0.005]}),
+            "layer_factor_betas": pd.DataFrame({"layer": ["GOLD"], "USD": [0.31]}),
+            "layer_scenarios": pd.DataFrame({"layer": ["GOLD", "GOLD"], "scenario": ["Repression", "Discipline"], "return": [0.095, -0.086]}),
+            "layer_stress": pd.DataFrame({"layer": ["GOLD"], "window": ["Covid crash"], "return": [-0.033]}),
+        })
+    outputs = {}
+    for name, frame in tables.items():
+        frame.to_parquet(model / f"{name}.parquet")
+        outputs[f"data/processed/model/{name}.parquet"] = sha(model / f"{name}.parquet")
+    info = {"run": f"output/runs/{RUN}", "raw_folder": "data/processed/raw/20261130-2330"}
+    (model / "run.json").write_text(json.dumps(info), encoding="utf-8")
+    (powerbi / "run.json").write_text(json.dumps({**info, "run": f"output/runs/{export_run}"}), encoding="utf-8")
+    returns = pd.concat([pd.DataFrame({"date": days, "series": s, "return": 0.001, "growth": [1.001 ** (i + 1) for i in range(len(days))],
+                                       "drawdown": 0.0}) for s in ["Portfolio (monthly rebalanced)", "Main benchmark (monthly)"]],
+                        ignore_index=True)
+    returns.to_parquet(powerbi / "fact_returns.parquet")
+    pd.DataFrame({"series": ["Portfolio (monthly rebalanced)", "Main benchmark (monthly)"], "group": ["Portfolio", "Benchmark"]}
+                 ).to_parquet(powerbi / "dim_series.parquet")
+    for path in [model / "run.json", powerbi / "run.json", powerbi / "fact_returns.parquet", powerbi / "dim_series.parquet"]:
+        outputs[path.relative_to(root).as_posix()] = sha(path)
+    write_manifest(root, RUN, "portfolio run", outputs)
+
+
+def test_read_model_with_its_run_and_return_series(project):
+    p, _ = project
+    write_model(p.root)
+    model = data.read_model(p, data.read_runs(p)[0])
+    assert model.run.name == RUN and model.download == "20261130-2330" and model.notices == []
+    assert set(model.tables) == set(data.MODEL_TABLES + data.LAYER_TABLES) and model.layers() == ["GOLD"]
+    assert model.groups["Main benchmark (monthly)"] == "Benchmark" and len(model.returns) == 10
+
+
+def test_read_model_says_what_is_missing_or_of_another_run(project, tmp_path):
+    p, _ = project
+    (p.model_dir / "run.json").unlink()  # the fixture's market data names a model run; here there is none
+    with pytest.raises(data.OutputError, match="run `portfolio run`"):
+        data.read_model(p, [])
+    write_model(p.root, layer=False, export_run="20261101-000000")
+    (p.model_dir / "risk_var.parquet").unlink()
+    model = data.read_model(p, data.read_runs(p)[0])
+    assert model.layers() == [] and model.returns is None
+    texts = " | ".join(n.text for n in model.notices)
+    assert "misses ['risk_var']" in texts and "written by another run" in texts and "are not the files run" in texts
+
+
+def test_backtest_figures_mark_inception_and_draw_what_they_are_given(project):
+    p, _ = project
+    write_model(p.root)
+    model = data.read_model(p, data.read_runs(p)[0])
+    fig = charts.growth(model.returns, ["Portfolio (monthly rebalanced)", "Main benchmark (monthly)"])
+    assert charts.record_of(fig) == charts.BACKTEST
+    assert pd.Timestamp(fig.layout.shapes[0].x0) == pd.Timestamp(dt.date(2026, 10, 31))  # rules section 7
+    first = model.returns[model.returns["series"] == "Portfolio (monthly rebalanced)"]
+    # the model portfolio has the colour it has in the live charts (colour follows the entity)
+    assert list(fig.data[0].y) == list(first["growth"]) and fig.data[0].line.color == charts.MODEL
+    # a series keeps its style whatever else is selected
+    frame = pd.DataFrame({"date": pd.Timestamp("2026-11-02"), "series": ["Kwaliteit", "Thematisch", "AI Boom"], "growth": 1.0})
+    alone = charts.growth(frame, ["AI Boom"]).data[0].line
+    together = charts.growth(frame, ["Thematisch", "AI Boom"]).data[1].line
+    assert (alone.color, alone.dash) == (together.color, together.dash)
+    assert charts.record_of(charts.drawdown(model.returns, ["Main benchmark (monthly)"])) == charts.BACKTEST
+    with pytest.raises(AssertionError, match="no growth for"):
+        charts.growth(model.returns, ["Block A"])
+    bars = charts.scenario_bars(["a", "b"], [0.1, -0.2], "t")
+    assert list(bars.data[0].x) == [0.1, -0.2] and charts.record_of(bars) == charts.BACKTEST
+
+
+def write_balance(root: Path, date=DATE, run="20261202-100000") -> Path:
+    folder = root / "output" / "balance" / date.isoformat()
+    folder.mkdir(parents=True)
+    path = folder / "balance.xlsx"
+    with pd.ExcelWriter(path) as writer:
+        for view, column in [("Asset class", "asset_class"), ("Currency", "currency"), ("Financial system", "in_financial_system"),
+                             ("Jurisdiction", "jurisdiction")]:
+            pd.DataFrame({column: ["a", "b"], "value_eur": [600.0, 400.0], "share": [0.6, 0.4]}).to_excel(writer, sheet_name=view, index=False)
+        for sheet in ["Items", "Precious metals", "About"]:
+            pd.DataFrame({"item": ["x"], "value_eur": [1.0]}).to_excel(writer, sheet_name=sheet, index=False)
+    write_manifest(root, run, f"portfolio balance --date {date}", {f"output/balance/{date}/balance.xlsx": sha(path)})
+    return path
+
+
+def test_balance_sheets_and_a_measurement_made_again_after_them(project):
+    p, _ = project
+    assert data.balance_dates(p) == []
+    write_balance(p.root)
+    (p.balance_dir / "20261130").mkdir()  # not a name `portfolio balance` writes
+    assert data.balance_dates(p) == [DATE]
+    sheet = data.read_balance(p, DATE, data.read_runs(p)[0])
+    assert sheet.run.name == "20261202-100000" and sheet.notices == [] and sheet.sheets["Currency"]["share"].tolist() == [0.6, 0.4]
+    live = {f"output/live/{DATE}/{n}": sha(p.live_dir / DATE.isoformat() / n) for n in data.REQUIRED_LIVE}
+    write_manifest(p.root, "20261203-100000", f"portfolio live --date {DATE}", live)  # measured again afterwards
+    sheet = data.read_balance(p, DATE, data.read_runs(p)[0])
+    assert [n.level for n in sheet.notices] == ["warning"] and "made again after this balance sheet" in sheet.notices[0].text
+
+
+def test_a_balance_sheet_without_its_sheets_is_an_output_error(project):
+    p, _ = project
+    path = write_balance(p.root)
+    pd.DataFrame({"x": [1]}).to_excel(path, sheet_name="Asset class", index=False)
+    with pytest.raises(data.OutputError, match="misses the sheets"):
+        data.read_balance(p, DATE, [])
+
+
+@pytest.mark.parametrize("module", ["model", "layer", "balance"])
+def test_analysis_pages_run_on_a_project_and_on_an_empty_folder(project, tmp_path, module):
+    p, _ = project
+    write_model(p.root)
+    write_balance(p.root)
+    at = page(module, p.root)
+    assert not at.exception, at.exception
+    assert not at.error, [e.value for e in at.error]
+    assert at.get("plotly_chart"), "the page draws its charts"
+    empty = page(module, tmp_path / "empty")
+    assert not empty.exception, empty.exception
+    assert empty.error or empty.info
+
+
+def test_layer_page_without_a_layer_says_so(project):
+    p, _ = project
+    write_model(p.root, layer=False)
+    at = page("layer", p.root)
+    assert not at.exception and any("has no separate layer" in i.value for i in at.info)
+
+
+def formats(at: AppTest) -> dict[tuple, set]:
+    """Per table on the page (its columns), the columns shown as percentages."""
+    out = {}
+    for df in at.dataframe:
+        config = json.loads(df.proto.columns)
+        out[tuple(df.value.columns)] = {c for c, v in config.items() if v.get("type_config", {}).get("format") == "percent"}
+    return out
+
+
+def test_model_page_shows_fractions_as_percentages_and_nothing_else(project):
+    p, _ = project
+    write_model(p.root)
+    at = page("model", p.root)
+    assert not at.exception and not at.error, [e.value for e in at.error]
+    f = formats(at)
+    by_first = {cols: pct for cols, pct in f.items()}
+    perf = next(v for k, v in by_first.items() if "sharpe" in k and "period" not in k)
+    assert perf == {"ann_return", "ann_vol", "max_drawdown", "tracking_error"}  # not Sharpe, Sortino, beta, IR
+    assert next(v for k, v in by_first.items() if "kupiec_LR" in k) == {"rate"}  # expected and days are counts
+    assert next(v for k, v in by_first.items() if "real" in k) == {"nominal", "inflation", "real"}
+    assert next(v for k, v in by_first.items() if "capital weight" in k) == {"capital weight", "full period", "2022"}
+    assert next(v for k, v in by_first.items() if "t (simple)" in k) == {"per +10bp (simple)", "per +10bp (market-controlled)"}
+    assert next(v for k, v in by_first.items() if "R2" in k) == set()
+    assert next(v for k, v in by_first.items() if "Covid crash" in k) == {"Covid crash"}
+    summaries = [df.value for df in at.dataframe if list(df.value.columns) == ["measure", "value"]]
+    assert [list(s["measure"]) for s in summaries] == [
+        ["EWMA volatility for the next trading day (annualised)", "Share without a modelled exchange rate (listing)"],
+        ["Effective USD exposure (regression coefficient)", "USD regression R2", "USD regression weeks"]]
+    summary_formats = [{c for c, v in json.loads(df.proto.columns).items() if v.get("type_config", {}).get("format") == "percent"}
+                       for df in at.dataframe if list(df.value.columns) == ["measure", "value"]]
+    assert summary_formats == [{"value"}, set()]  # percentages for the volatilities and shares only
+
+
+def test_model_page_draws_the_portfolio_scenarios_and_one_unit_per_rolling_chart(project):
+    p, _ = project
+    write_model(p.root)
+    at = page("model", p.root)
+    figures = [json.loads(c.proto.spec) for c in at.get("plotly_chart")]
+    titles = [f["layout"]["title"]["text"] for f in figures]
+    assert "Scenarios: the portfolio" in titles
+    scenario = figures[titles.index("Scenarios: the portfolio")]
+    assert scenario["data"][0]["x"] == [0.05, -0.04]  # the row "Portfolio", not Block A
+    vol, corr = figures[titles.index("Backtest: rolling volatility (annualised)")], figures[titles.index("Backtest: rolling correlation")]
+    assert [d["name"] for d in vol["data"]] == ["vol Portfolio (3m)"] and vol["layout"]["yaxis"]["tickformat"] == ".0%"
+    assert [d["name"] for d in corr["data"]] == ["corr A-B (52w)"] and corr["layout"]["yaxis"]["tickformat"] == ".2f"
+
+
+def test_model_page_without_the_portfolio_row_says_so(project):
+    p, _ = project
+    write_model(p.root)
+    pd.read_parquet(p.model_dir / "risk_scenarios.parquet").iloc[[0]].to_parquet(p.model_dir / "risk_scenarios.parquet")
+    at = page("model", p.root)
+    assert any("has no row 'Portfolio'" in w.value for w in at.warning)
+
+
+def test_model_analysis_out_of_date(project):
+    p, _ = project
+    write_model(p.root)
+    (p.market_dir / "run.json").write_text(json.dumps({"raw_folder": "data/processed/raw/20261214-1937", "as_of": "2026-12-14",
+                                                        "run": "output/runs/x"}), encoding="utf-8")
+    write_manifest(p.root, "20261201-235900", "portfolio run", {})  # no outputs: not the writer
+    texts = [n.text for n in data.read_model(p, data.read_runs(p)[0]).notices]
+    assert any("market data is download 20261214-1937" in t for t in texts)
+
+
+def test_a_changed_configuration_marks_the_model_analysis(project):
+    p, _ = project
+    write_model(p.root)
+    manifest = p.runs_dir / RUN / "manifest.json"
+    m = json.loads(manifest.read_text(encoding="utf-8"))
+    m["inputs_sha256"] = {"config/portfolio.yaml": "0" * 64}
+    manifest.write_text(json.dumps(m), encoding="utf-8")
+    texts = [n.text for n in data.read_model(p, data.read_runs(p)[0]).notices]
+    assert any("config/portfolio.yaml changed since run" in t for t in texts)
+
+
+def test_an_export_that_is_not_its_runs_leaves_the_growth_chart_out(project):
+    p, _ = project
+    write_model(p.root)
+    m = json.loads((p.runs_dir / RUN / "manifest.json").read_text(encoding="utf-8"))
+    m["outputs_sha256"]["output/powerbi/fact_returns.parquet"] = "0" * 64
+    (p.runs_dir / RUN / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
+    model = data.read_model(p, data.read_runs(p)[0])
+    assert model.returns is None and any("growth chart is left out" in n.text for n in model.notices)
+    (p.powerbi_dir / "run.json").write_text(json.dumps({"raw_folder": "x"}), encoding="utf-8")  # no run named
+    assert data.read_model(p, data.read_runs(p)[0]).returns is None
+
+
+def test_a_balance_view_with_other_columns_is_an_output_error(project):
+    p, _ = project
+    path = write_balance(p.root)
+    sheets = pd.read_excel(path, sheet_name=None)
+    sheets["Currency"] = sheets["Currency"].drop(columns="share")
+    with pd.ExcelWriter(path) as writer:
+        for name, frame in sheets.items():
+            frame.to_excel(writer, sheet_name=name, index=False)
+    with pytest.raises(data.OutputError, match="sheet Currency has columns"):
+        data.read_balance(p, DATE, [])
+    at = page("balance", p.root)
+    assert not at.exception and any("sheet Currency" in e.value for e in at.error)
+
+
+def test_layer_with_rows_missing_in_a_table_says_so(project):
+    p, _ = project
+    write_model(p.root)
+    pd.read_parquet(p.model_dir / "layer_scenarios.parquet").iloc[0:0].to_parquet(p.model_dir / "layer_scenarios.parquet")
+    at = page("layer", p.root)
+    assert not at.exception and any("misses its rows in ['layer_scenarios']" in e.value for e in at.error)

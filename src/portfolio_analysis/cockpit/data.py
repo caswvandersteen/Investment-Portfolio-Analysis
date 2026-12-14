@@ -45,6 +45,10 @@ class Project:
         return self.root / "data" / "processed" / "model"
 
     @property
+    def powerbi_dir(self) -> Path:
+        return self.root / "output" / "powerbi"
+
+    @property
     def live_dir(self) -> Path:
         return self.root / "output" / "live"
 
@@ -332,3 +336,138 @@ def pricelists(project: Project) -> list[Path]:
 
 def read_pricelist(path: Path) -> dict[str, pd.DataFrame]:
     return pd.read_excel(path, sheet_name=None)
+
+
+# ---------------------------------------------------------------------------- model analysis (backtest)
+
+MODEL_TABLES = ["performance_full", "performance_subperiods", "performance_pies", "real_returns", "real_returns_subperiods",
+                "risk_summary", "risk_var", "risk_var_backtest", "risk_contribution", "risk_contribution_blocks",
+                "risk_correlation", "block_correlation", "risk_real_rate", "risk_factor_betas", "risk_scenarios",
+                "risk_stress", "risk_rolling", "taiwan_totals", "currency_exposure"]
+LAYER_TABLES = ["layer_performance", "layer_correlation", "layer_rolling", "layer_real_rate", "layer_factor_betas",
+                "layer_scenarios", "layer_stress"]
+
+
+@dataclass
+class ModelAnalysis:
+    """The outputs of `portfolio run`: the tables in data/processed/model/ and the return series of the export."""
+
+    tables: dict[str, pd.DataFrame]  # by name, without .parquet
+    returns: pd.DataFrame | None  # output/powerbi/fact_returns.parquet: date, series, return, growth, drawdown
+    groups: dict[str, str]  # series -> Portfolio, Benchmark, Block or Pie (dim_series)
+    run: Run | None
+    download: str | None  # the raw download the analysis was made on
+    notices: list[Notice]
+
+    def layers(self) -> list[str]:
+        """The separate layers (gold) in the analysis; none when it was made without them."""
+        t = self.tables.get("layer_performance")
+        return [] if t is None else list(dict.fromkeys(t["layer"]))
+
+
+def _read_json(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def read_model(project: Project, runs: list[Run]) -> ModelAnalysis:
+    """The model analysis and the export of the same run; a table that is missing is a notice, not an empty chart."""
+    if not (project.model_dir / "run.json").exists():
+        raise OutputError(f"no model analysis in {project.model_dir}; run `portfolio run`")
+    notices = []
+    try:
+        info = _read_json(project.model_dir / "run.json")
+        tables = {n: pd.read_parquet(project.model_dir / f"{n}.parquet")
+                  for n in MODEL_TABLES + LAYER_TABLES if (project.model_dir / f"{n}.parquet").exists()}
+    except (OSError, ValueError, KeyError) as exc:
+        raise OutputError(f"the model analysis in {project.model_dir} cannot be read ({exc!r}); run `portfolio run`") from exc
+    missing = [n for n in MODEL_TABLES if n not in tables]
+    if missing:
+        notices.append(Notice("error", f"the model analysis misses {missing}; run `portfolio run`"))
+    run, _, run_notices = writer_of(runs, project, project.model_dir, "performance_full.parquet")
+    notices += run_notices
+    download = Path(info["raw_folder"]).name if info.get("raw_folder") else None
+    # out of date: a newer market download, or a configuration changed since the run
+    market_path = project.market_dir / "run.json"
+    try:
+        market_raw = Path(_read_json(market_path)["raw_folder"]).name if market_path.exists() else None
+    except (OSError, ValueError, KeyError):
+        market_raw = None
+    if market_raw and download and market_raw != download:
+        notices.append(Notice("warning", f"the model analysis is made on download {download}, the market data is download "
+                                         f"{market_raw}; run `portfolio run` to bring them together"))
+    if run is not None:
+        notices += [Notice("warning", f"{name} changed since run {run.name} made this analysis; it may not show the current "
+                                      "selection. Run `portfolio run`") for name in changed_config(project, run)]
+    returns, groups = None, {}
+    try:
+        export_run = _read_json(project.powerbi_dir / "run.json").get("run") if (project.powerbi_dir / "run.json").exists() else None
+        if not (project.powerbi_dir / "fact_returns.parquet").exists() or not export_run:
+            notices.append(Notice("warning", "no return series in output/powerbi/; run `portfolio run` for the growth chart"))
+        elif export_run != info.get("run"):
+            notices.append(Notice("warning", "output/powerbi/ was written by another run than the model analysis; the "
+                                             "growth chart is left out. Run `portfolio run`"))
+        else:
+            _, _, export_notices = writer_of(runs, project, project.powerbi_dir, "fact_returns.parquet")
+            if export_notices:
+                notices += export_notices
+                notices.append(Notice("warning", "the growth chart is left out until output/powerbi/ is the export of its run"))
+            else:
+                r = pd.read_parquet(project.powerbi_dir / "fact_returns.parquet")
+                series = pd.read_parquet(project.powerbi_dir / "dim_series.parquet")
+                returns, groups = r, dict(zip(series["series"], series["group"]))
+    except (OSError, ValueError, KeyError) as exc:
+        notices.append(Notice("error", f"output/powerbi/ cannot be read ({exc!r}); run `portfolio run`"))
+    return ModelAnalysis(tables, returns, groups, run, download, notices)
+
+
+# ---------------------------------------------------------------------------- balance sheet
+
+BALANCE_VIEW_COLUMNS = {"Asset class": "asset_class", "Currency": "currency", "Financial system": "in_financial_system",
+                        "Jurisdiction": "jurisdiction"}  # the sheets and group columns of `portfolio balance`
+BALANCE_VIEWS = list(BALANCE_VIEW_COLUMNS)
+
+
+def balance_dates(project: Project) -> list[dt.date]:
+    """The balance sheets in output/balance/, newest first."""
+    if not project.balance_dir.exists():
+        return []
+    out = []
+    for p in project.balance_dir.iterdir():
+        try:
+            d = dt.date.fromisoformat(p.name)
+        except ValueError:
+            continue
+        if d.isoformat() == p.name and (p / "balance.xlsx").exists():
+            out.append(d)
+    return sorted(out, reverse=True)
+
+
+@dataclass
+class BalanceSheet:
+    date: dt.date
+    sheets: dict[str, pd.DataFrame]  # as `portfolio balance` wrote them
+    run: Run | None
+    notices: list[Notice]
+
+
+def read_balance(project: Project, date: dt.date, runs: list[Run]) -> BalanceSheet:
+    folder = project.balance_dir / date.isoformat()
+    try:
+        sheets = pd.read_excel(folder / "balance.xlsx", sheet_name=None)
+    except (OSError, ValueError) as exc:
+        raise OutputError(f"{folder / 'balance.xlsx'} cannot be read ({exc!r}); run `portfolio balance --date {date}`") from exc
+    missing = [s for s in [*BALANCE_VIEWS, "Items", "Precious metals", "About"] if s not in sheets]
+    if missing:
+        raise OutputError(f"{folder / 'balance.xlsx'} misses the sheets {missing}; run `portfolio balance --date {date}`")
+    for view, column in BALANCE_VIEW_COLUMNS.items():
+        if not {column, "value_eur", "share"} <= set(sheets[view].columns):
+            raise OutputError(f"{folder / 'balance.xlsx'}: sheet {view} has columns {list(sheets[view].columns)}, not "
+                              f"{column}, value_eur and share; run `portfolio balance --date {date}`")
+    run, _, notices = writer_of(runs, project, folder, "balance.xlsx")
+    live = measurement_dates(project)
+    if date in live:
+        live_run, _, _ = writer_of(runs, project, project.live_dir / date.isoformat(), "daily.parquet")
+        if live_run is not None and run is not None and live_run.started > run.started:
+            notices.append(Notice("warning", f"the live measurement of {date} was made again after this balance sheet; "
+                                             f"run `portfolio balance --date {date}`"))
+    return BalanceSheet(date, sheets, run, notices)
