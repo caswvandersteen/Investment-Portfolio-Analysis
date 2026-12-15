@@ -31,6 +31,8 @@ from .check import CheckResult, Finding, run_checks
 from .config import build_holdings, separate_layers
 from .data import raw
 from .model.analysis import SERIES
+from .monitor.stage import run_monitor
+from .monitor.theses import FILE as THESES_FILE
 
 LEVEL_ORDER = {"ERROR": 0, "WARN": 1, "INFO": 2}
 
@@ -69,7 +71,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     if not config_dir.is_dir():
         print(f"ERROR  config folder not found: {config_dir.resolve()} (run from the repository root, or use --config-dir)")
         return 1
-    print(f"portfolio check: {config_dir}/instruments.csv, portfolio.yaml, analysis.yaml and {args.reference_dir}/price_overrides.csv, price_flags_reviewed.csv")
+    print(f"portfolio check: {config_dir}/instruments.csv, portfolio.yaml, analysis.yaml, theses.yaml (when present) and {args.reference_dir}/price_overrides.csv, price_flags_reviewed.csv")
     if args.online:
         print("Looking up every price and proxy symbol on Yahoo (this takes about a minute) ...")
     print()
@@ -169,7 +171,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     config_dir, reference_dir = Path(args.config_dir), Path(args.reference_dir)
     processed = Path(args.processed_dir)
     raw_root, market_dir, model_dir, powerbi_dir = processed / "raw", processed / "market", processed / "model", Path(args.powerbi_dir)
-    targets = f"{market_dir}, {model_dir} or {powerbi_dir}"
+    monitor_dir = processed / "monitor"
+    targets = f"{market_dir}, {model_dir}, {monitor_dir} or {powerbi_dir}"
     mode = f"offline from {raw_root / args.offline}" if args.offline else "download"
     print(f"portfolio run ({mode})")
     print()
@@ -183,6 +186,8 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     command = "portfolio run" + (f" --offline {args.offline}" if args.offline else "")
     inputs = [config_dir / n for n in INPUT_FILES] + [reference_dir / n for n in REFERENCE_FILES]
+    if (config_dir / THESES_FILE).exists():
+        inputs.append(config_dir / THESES_FILE)
     run_dir = pipeline.new_run_dir(Path(args.runs_dir), started)
     try:
         md = _market_data(args, cfg, raw_root, started)
@@ -196,9 +201,18 @@ def cmd_run(args: argparse.Namespace) -> int:
             analysis = pipeline.analyse(cfg, md)
         except Exception as exc:  # any failure of a stage stops the run and is recorded in the manifest; nothing is written
             findings.append(Finding("ERROR", "Analysis", f"{type(exc).__name__}: {exc}"))
+    monitor = None
     if analysis is not None:
         try:
-            outputs = pipeline.write_run(md, analysis, market_dir, model_dir, powerbi_dir, {"run": pipeline._rel(run_dir), "command": command})
+            monitor = run_monitor(cfg, md, analysis.model, config_dir)
+            findings += monitor.findings
+        except Exception as exc:  # the monitor is a stage like the others: nothing is written when it fails
+            findings.append(Finding("ERROR", "Thesis monitor", f"{type(exc).__name__}: {exc}"))
+            analysis = None
+    if analysis is not None:
+        try:
+            outputs = pipeline.write_run(md, analysis, market_dir, model_dir, powerbi_dir, {"run": pipeline._rel(run_dir), "command": command},
+                                         monitor.tables, monitor_dir)
         except OSError as exc:
             outputs = getattr(exc, "outputs", {})
             findings.append(Finding("ERROR", "Writing results", f"{exc}. If Power BI Desktop has a file open, close it and run again; "
@@ -216,6 +230,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             print(f"{name}: {p['ann_return']:.1%} a year, volatility {p['ann_vol']:.1%}, Sharpe {p['sharpe']:.2f}, "
                   f"max drawdown {p['max_drawdown']:.1%}")
         print(f"Real returns up to {analysis.model.hicp_last} (the latest HICP month).")
+        print(_monitor_summary(monitor))
     print(f"Run manifest: {manifest}")
     if n_err:
         print(f"Result: {n_err} error{'s' if n_err != 1 else ''}, {warn_text}. "
@@ -223,8 +238,20 @@ def cmd_run(args: argparse.Namespace) -> int:
               + "; fix the errors and run again" + ("." if args.offline else f" with --offline {md.raw_folder.name}."))
         return 1
     print(f"Result: OK, {warn_text}. Written: market data to {market_dir}, model and risk tables to {model_dir}, "
-          f"{len(analysis.powerbi)} Power BI tables to {powerbi_dir}. Refresh the report in Power BI Desktop.")
+          f"the thesis monitor to {monitor_dir}, {len(analysis.powerbi)} Power BI tables to {powerbi_dir}. "
+          "Refresh the report in Power BI Desktop.")
     return 0
+
+
+def _monitor_summary(monitor) -> str:
+    """One line on the thesis monitor: how many theses have which status, and the latest month-end."""
+    signals, status = monitor.tables["signals"], monitor.status
+    latest = signals["month_end"].max().date() if not signals.empty else "no complete month"
+    if status.empty:
+        return f"Thesis monitor: signals up to {latest}; no theses recorded yet."
+    counts = status["status"].value_counts()
+    parts = ", ".join(f"{n} {s}" for s, n in counts.items())
+    return f"Thesis monitor: signals up to {latest}; {len(status)} theses: {parts}."
 
 
 def cmd_live(args: argparse.Namespace) -> int:

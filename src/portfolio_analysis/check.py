@@ -680,6 +680,8 @@ def run_checks(config_dir: Path, reference_dir: Path, online: bool = False,
         _check_analysis(cfg, out)
     else:
         out.info("analysis.yaml", "content checks skipped until the errors above are fixed")
+    from .monitor.stage import check as check_theses  # imported here: the monitor uses this module's Collector
+    check_theses(Path(config_dir), cfg, out)
 
     symbols = None
     if online:

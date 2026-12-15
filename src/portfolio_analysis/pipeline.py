@@ -614,13 +614,17 @@ def write_analysis(analysis: Analysis, model_dir: Path, powerbi_dir: Path, run_i
     return _swap(_stage_analysis(analysis, model_dir, powerbi_dir, run_info))
 
 
-def write_run(md: MarketData, analysis: Analysis, market_dir: Path, model_dir: Path, powerbi_dir: Path, run_info: dict) -> dict[str, str]:
-    """`portfolio run`: all three folders are written in full first, then swapped (Power BI, model, market).
+def write_run(md: MarketData, analysis: Analysis, market_dir: Path, model_dir: Path, powerbi_dir: Path, run_info: dict,
+              monitor: dict[str, pd.DataFrame] | None = None, monitor_dir: Path | None = None) -> dict[str, str]:
+    """`portfolio run`: all folders are written in full first, then swapped (Power BI, model, monitor, market).
 
     If a folder cannot be replaced, it and the folders after it stay as they were;
     the WriteError lists what was replaced before it."""
-    staged = _stage_analysis(analysis, model_dir, powerbi_dir,
-                             {**run_info, "raw_folder": _rel(md.raw_folder), "as_of": md.as_of.isoformat()})
+    info = {**run_info, "raw_folder": _rel(md.raw_folder), "as_of": md.as_of.isoformat()}
+    staged = _stage_analysis(analysis, model_dir, powerbi_dir, info)
+    if monitor is not None:
+        assert monitor_dir is not None, "the monitor tables need their folder"
+        staged.append(_stage(monitor_dir, {f"{name}.parquet": (frame, False) for name, frame in monitor.items()}, info))
     return _swap([*staged, _stage_market(md, market_dir, run_info)])
 
 

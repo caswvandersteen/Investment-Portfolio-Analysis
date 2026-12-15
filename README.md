@@ -36,7 +36,7 @@ published.
 |---|---|
 | `portfolio check` | Validates `config/` without network: IDs, ISINs, weights that sum to 1, currency splits, benchmarks, portfolio versions. `--online` also checks every price symbol and its currency on Yahoo. |
 | `portfolio data` | Downloads prices (Yahoo Close and Adj Close), ECB exchange rates, €STR, HICP (Eurostat) and the US real yield (FRED), stores the raw download, runs the quality checks and writes the EUR returns. |
-| `portfolio run` | Market data, model analysis, risk analysis and the Power BI export in one run. Results are written only when no stage fails, and each output folder is replaced as a whole. |
+| `portfolio run` | Market data, model analysis, risk analysis, the thesis monitor and the Power BI export in one run. Results are written only when no stage fails, and each output folder is replaced as a whole. |
 | `portfolio live --date YYYY-MM-DD` | The live measurement up to a month-end, from the broker export and the values recorded in the app; writes the monthly report to [`docs/live/`](docs/live/). Refuses to run on uncommitted changes. |
 | `portfolio pricelist --date YYYY-MM-DD` | Closing prices and ECB rates on a date, as a reference spreadsheet. |
 | `portfolio balance --date YYYY-MM-DD` | The balance sheet on a measurement date, with the physical gold: by asset class, currency (gold as XAU), inside or outside the financial system and jurisdiction. Written locally only, never published. |
@@ -62,6 +62,16 @@ are reported before 12 months, and no risk measures before 6 months. The
 backtest and the live record are never chained into one series.
 
 Monthly reports: [`docs/live/`](docs/live/) (the first covers November 2026).
+
+## Thesis monitor
+
+The theses behind the portfolio are written down in `config/theses.yaml`, each
+with criteria that would prove it wrong, and committed before they are tested:
+Git dates them, and a criterion only counts on data after that date. A committed
+thesis is never edited; a change is a new version with its reason. At every
+month-end `portfolio run` computes eleven market and portfolio signals and
+reports, per thesis, whether a criterion was met and a review is due. The
+monitor never calls a thesis wrong and never gives a buy or sell signal.
 
 ## Power BI dashboard
 
@@ -195,12 +205,13 @@ version 1.0 and therefore only pass on my own machine.
 ## Structure
 
 - `config/` – the portfolio: `instruments.csv`, `portfolio.yaml` (dated
-  versions with holdings and target weights), `analysis.yaml` (settings)
+  versions with holdings and target weights), `analysis.yaml` (settings) and,
+  once written, `theses.yaml` (the theses and what would prove them wrong)
 - `src/portfolio_analysis/` – the package: configuration and checks
   (`config.py`, `check.py`), market data (`data/`, `sql/` with the DuckDB
   data-quality checks), model and risk analysis (`model/`), live measurement
-  (`live/`), exports (`export/`), the stages (`pipeline.py`) and the command
-  (`cli.py`)
+  (`live/`), the thesis monitor (`monitor/`), exports (`export/`), the stages
+  (`pipeline.py`) and the command (`cli.py`)
 - `tests/` – unit tests of the methodology and golden tests against the
   frozen baseline
 - `notebooks/` – `01` portfolio, `02` market data, `03` performance, `04`

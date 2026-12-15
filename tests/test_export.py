@@ -19,6 +19,7 @@ from portfolio_analysis.export.powerbi import ADDED_TABLES, TABLES, V1_TABLES, b
 from portfolio_analysis.model.layer_stage import COLUMNS as LAYER_COLUMNS
 from portfolio_analysis.model.layer_stage import LAYER_TABLES
 from portfolio_analysis.model.risk_stage import EXTRA_TABLES
+from portfolio_analysis.monitor.stage import MONITOR_TABLES
 from portfolio_analysis.model.risk_stage import TABLES as RISK_TABLES
 from test_market import (NOW, BASELINE, BASELINE_AS_OF, REFERENCE_DIR, baseline_reference, cfg, config_without_live,  # noqa: F401  (fixtures)
                          fake_sources, reference_without_live)
@@ -158,14 +159,17 @@ def test_cli_run_writes_everything(run_args, tmp_path, capsys):
     code = main(run_args + ["--reference-dir", str(reference_without_live(REFERENCE_DIR, tmp_path / "ref_current"))])
     out = capsys.readouterr().out
     assert code == 0, out
-    assert "Result: OK, 1 warning. Written: market data to" in out and f"{len(TABLES)} Power BI tables" in out
+    assert "Result: OK, 3 warnings. Written: market data to" in out and f"{len(TABLES)} Power BI tables" in out
+    assert out.count("WARN   Thesis monitor: no ea_") == 2  # the baseline's ECB HICP ends in December 2025 (D46)
+    assert "Thesis monitor: signals up to 2026-10-31; no theses recorded yet." in out
     assert "Portfolio (monthly rebalanced):" in out and "Real returns up to 2025-12" in out
     assert len(list((tmp_path / "processed" / "market").glob("*.parquet"))) == len(pipeline.MARKET_FILES)
     assert len(list((tmp_path / "processed" / "model").glob("*.parquet"))) == len(NB04_TABLES) + len(RISK_TABLES) + 1 + len(EXTRA_TABLES) + len(LAYER_TABLES)
     assert len(list((tmp_path / "powerbi").glob("*.parquet"))) == len(TABLES)
+    assert sorted(p.stem for p in (tmp_path / "processed" / "monitor").glob("*.parquet")) == sorted(MONITOR_TABLES)
     m = manifest(tmp_path)
     assert m["result"] == "ok" and m["command"] == "portfolio run --offline 20261129-2100"
-    assert len(m["outputs_sha256"]) == len(pipeline.MARKET_FILES) + len(NB04_TABLES) + len(RISK_TABLES) + 1 + len(EXTRA_TABLES) + len(LAYER_TABLES) + len(TABLES) + 3
+    assert len(m["outputs_sha256"]) == len(pipeline.MARKET_FILES) + len(NB04_TABLES) + len(RISK_TABLES) + 1 + len(EXTRA_TABLES) + len(LAYER_TABLES) + len(TABLES) + len(MONITOR_TABLES) + 4
     run_info = json.loads((tmp_path / "powerbi" / "run.json").read_text(encoding="utf-8"))
     assert run_info["raw_folder"].endswith("20261129-2100") and run_info["as_of"] == "2026-11-29"
 
@@ -175,7 +179,7 @@ def test_cli_run_with_a_market_error_writes_nothing(run_args, baseline_reference
     code = main(run_args + ["--reference-dir", str(reference_without_live(baseline_reference, tmp_path / "ref_baseline"))])
     out = capsys.readouterr().out
     assert code == 1 and "ERROR  Price INDO.PA 2020-03-13: flagged" in out and "Nothing was written to" in out
-    assert not any((tmp_path / p).exists() for p in ["processed/market", "processed/model", "powerbi"])
+    assert not any((tmp_path / p).exists() for p in ["processed/market", "processed/model", "processed/monitor", "powerbi"])
     assert manifest(tmp_path)["result"] == "failed" and manifest(tmp_path)["outputs_sha256"] == {}
 
 
@@ -186,7 +190,20 @@ def test_cli_run_with_an_analysis_error_writes_nothing(run_args, tmp_path, capsy
     code = main(run_args + ["--reference-dir", str(reference_without_live(REFERENCE_DIR, tmp_path / "ref_current"))])
     out = capsys.readouterr().out
     assert code == 1 and "ERROR  Analysis: ValueError: the HICP misses the months" in out and "Nothing was written to" in out
-    assert not any((tmp_path / p).exists() for p in ["processed/market", "processed/model", "powerbi"])
+    assert not any((tmp_path / p).exists() for p in ["processed/market", "processed/model", "processed/monitor", "powerbi"])
+
+
+def test_cli_run_with_a_monitor_error_writes_nothing(run_args, tmp_path, capsys, monkeypatch):
+    from portfolio_analysis import cli
+    from portfolio_analysis.monitor.signals import MonitorError
+
+    def broken(cfg, md, model, config_dir):
+        raise MonitorError("thesis t: no value for block_b_vs_a at 2027-03-31")
+    monkeypatch.setattr(cli, "run_monitor", broken)
+    code = main(run_args + ["--reference-dir", str(reference_without_live(REFERENCE_DIR, tmp_path / "ref_current"))])
+    out = capsys.readouterr().out
+    assert code == 1 and "ERROR  Thesis monitor: MonitorError: thesis t: no value" in out and "Nothing was written to" in out
+    assert not any((tmp_path / p).exists() for p in ["processed/market", "processed/model", "processed/monitor", "powerbi"])
 
 
 def held(prefix: str, real_rename):
@@ -203,7 +220,7 @@ def test_cli_run_with_power_bi_held_writes_nothing(run_args, tmp_path, capsys, m
     code = main(run_args + ["--reference-dir", str(reference_without_live(REFERENCE_DIR, tmp_path / "ref_current"))])
     out = capsys.readouterr().out
     assert code == 1 and "ERROR  Writing results:" in out and "close it and run again" in out and "Nothing was written to" in out
-    assert not any((tmp_path / p).exists() for p in ["processed/market", "processed/model", "powerbi"])
+    assert not any((tmp_path / p).exists() for p in ["processed/market", "processed/model", "processed/monitor", "powerbi"])
     assert not list(tmp_path.rglob("*.tmp"))  # the staged copies are removed
     m = manifest(tmp_path)
     assert m["result"] == "failed" and m["outputs_sha256"] == {}

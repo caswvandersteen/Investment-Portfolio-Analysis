@@ -56,7 +56,8 @@ the step I asked for.
 ## Repository layout
 
 - `config/` – portfolio definition: `instruments.csv`, `portfolio.yaml`,
-  `analysis.yaml` (tracked and **public**).
+  `analysis.yaml` and `theses.yaml` (tracked and **public**). A committed
+  thesis version or review is never edited; a change is a new version (D46).
 - `src/portfolio_analysis/` – the package: configuration and checks, market
   data, model analysis, live measurement, exports, pipeline and command line
   (structure in `docs/tool_design.md`, section 4). Tests in `tests/`.
