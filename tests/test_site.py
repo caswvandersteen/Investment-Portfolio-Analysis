@@ -18,7 +18,9 @@ from portfolio_analysis.check import CheckResult
 from portfolio_analysis.cockpit import charts
 from portfolio_analysis.live import report
 from portfolio_analysis.site import build, public
-from test_cockpit import project  # noqa: F401  (a project folder as the commands leave it)
+from test_cockpit import project, sha, write_manifest  # noqa: F401  (a project folder as the commands leave it)
+from test_export import analysis  # noqa: F401  (the model and risk stages on the frozen baseline)
+from test_market import baseline_reference, cfg  # noqa: F401  (fixtures of the analysis)
 from test_live import DATE, setup  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,9 +28,10 @@ AMOUNTS = ["3534", "3,534", "1404", "1130.0", "880.0", "250.0", "1000.0"]  # not
 
 
 def gathered(p) -> public.PublicData:
+    """The live record of the project and the model analysis: the site needs both."""
     (p.root / "docs" / "live").mkdir(parents=True, exist_ok=True)
     (p.root / "docs" / "live" / "2026-11.md").write_text("# November\n", encoding="utf-8")
-    return public.gather(p.live_dir, p.root / "docs" / "live", [DATE], "20261201-171851", "20261130-2330")
+    return with_model(public.gather(p.live_dir, p.root / "docs" / "live", [DATE], "20261201-171851", "20261130-2330"))
 
 
 # ---------------------------------------------------------------------------- layers 1 and 2
@@ -108,7 +111,8 @@ def test_gather_refuses_report_data_of_another_date(project):
 def test_the_site_shows_percentages_and_no_amount(project):
     p, result = project
     files = build.build_site(gathered(p))
-    assert {"index.html", "live.html", "method.html", "assets/style.css", "assets/plotly.min.js", ".nojekyll"} == set(files)
+    assert {"index.html", "live.html", "backtest.html", "gold.html", "method.html", "assets/style.css",
+            "assets/plotly.min.js", ".nojekyll"} == set(files)
     pages = {n: files[n].decode("utf-8") for n in files if n.endswith(".html")}
     r = result.report_data
     assert f"{r.portfolio_twr.since_inception:+.2%}" in pages["index.html"] and build.NOTICE.split(".")[0] in pages["index.html"]
@@ -177,7 +181,30 @@ def test_the_figure_check_reads_its_texts(where):
 
 # ---------------------------------------------------------------------------- the command and the workflow
 
+def write_public_model(root: Path, run="20261201-231701") -> None:
+    """data/processed/model/ and output/powerbi/ of one `portfolio run`, as the site reads them, named in its manifest."""
+    model, powerbi = root / "data" / "processed" / "model", root / "output" / "powerbi"
+    for folder in (model, powerbi):
+        folder.mkdir(parents=True, exist_ok=True)
+    from portfolio_analysis.cockpit.data import MODEL_TABLES
+    tables = model_tables()
+    for name in MODEL_TABLES:  # every table `portfolio run` writes; the site leaves out those it does not allow
+        tables.setdefault(name, pd.DataFrame({"measure": ["USD regression weeks"], "value": [400.0]}))
+    for name, frame in tables.items():
+        frame.to_parquet(model / f"{name}.parquet")
+    returns, groups = model_returns()
+    returns.to_parquet(powerbi / "fact_returns.parquet")
+    pd.DataFrame({"series": list(groups), "group": list(groups.values())}).to_parquet(powerbi / "dim_series.parquet")
+    info = json.dumps({"run": f"output/runs/{run}", "raw_folder": "data/processed/raw/20261130-2330"})
+    (model / "run.json").write_text(info, encoding="utf-8")
+    (powerbi / "run.json").write_text(info, encoding="utf-8")
+    files = [*model.glob("*"), *powerbi.glob("*")]
+    write_manifest(root, run, "portfolio run", {f.relative_to(root).as_posix(): sha(f) for f in files})
+
+
 def run_site(p, monkeypatch, *extra, status=""):
+    if not (p.root / "output" / "powerbi" / "fact_returns.parquet").exists():
+        write_public_model(p.root)
     monkeypatch.chdir(p.root)
     monkeypatch.setattr(cli, "run_checks", lambda *a, **k: CheckResult([], None))
     monkeypatch.setattr(pipeline, "_git", lambda *a: status if a[0] == "status" else "abc1234")
@@ -197,7 +224,7 @@ def test_command_builds_the_site_from_committed_code_only(project, monkeypatch, 
     (p.root / "site" / ".nojekyll").write_bytes(b"")
     assert run_site(p, monkeypatch) == 0
     out = capsys.readouterr().out
-    assert "3 pages written to site" in out and "git diff --stat site/" in out
+    assert "5 pages written to site" in out and "git diff --stat site/" in out
     assert (p.root / "site" / "index.html").exists() and not (p.root / "site" / "old.html").exists()
     manifest = json.loads(sorted((p.runs_dir).glob("*/manifest.json"))[-1].read_text(encoding="utf-8"))
     assert manifest["command"] == "portfolio site" and any(k.endswith("site/index.html") for k in manifest["outputs_sha256"])
@@ -246,3 +273,170 @@ def test_the_workflow_only_publishes_the_committed_folder():
     assert steps[0]["with"]["persist-credentials"] is False
     assert next(s for s in steps if s.get("uses", "").startswith("actions/upload-pages-artifact"))["with"]["path"] == "site"
     assert flow[True]["push"]["paths"] == ["site/**"]  # YAML reads the key `on` as True
+
+
+# ---------------------------------------------------------------------------- part 2: the backtest and gold
+
+SAMPLE = {public.FRACTION: 0.05, public.STATISTIC: 0.8, public.INDEX: 1.1, public.DATE: dt.date(2026, 11, 30), public.LABEL: "x"}
+
+
+def model_tables(layer: bool = True) -> dict[str, pd.DataFrame]:
+    """One small table per allowed table of `portfolio run`, with its columns, the labels the pages look for and a
+    count column (n_weeks) that must be left behind."""
+    out = {}
+    for name in public.BACKTEST_TABLES + (public.LAYER_TABLES if layer else []):
+        columns = {c: SAMPLE[k] for c, k in public.ALLOWED[name].items() if c != public.ANY}
+        if public.ANY in public.ALLOWED[name]:
+            columns["Scenario A"] = SAMPLE[public.ALLOWED[name][public.ANY]]
+        count = {} if public.ANY in public.ALLOWED[name] else {"n_weeks": [400]}  # a count, to be left behind
+        out[name] = pd.DataFrame({**{c: [v] for c, v in columns.items()}, **count})
+    out["risk_scenarios"]["series"] = "Portfolio"
+    days = pd.date_range("2026-10-28", "2026-11-03", freq="B")
+    out["risk_rolling"] = pd.concat([pd.DataFrame({"date": days, "series": s, "value": 0.2})
+                                     for s in ["corr A-B (52w)", "vol Portfolio (3m)"]], ignore_index=True)
+    if layer:
+        for name in public.LAYER_TABLES:
+            out[name]["layer"] = "GOLD"
+        out["layer_rolling"] = pd.DataFrame({"date": days, "layer": "GOLD", "series": "corr with Block A (52w)", "value": 0.2})
+    return out
+
+
+def model_returns():
+    days = pd.date_range("2018-12-31", "2026-11-30", freq="BME")
+    returns = pd.concat([pd.DataFrame({"date": days, "series": s, "return": 0.01, "growth": 1.0 + 0.01 * pd.RangeIndex(len(days)),
+                                       "drawdown": -0.02}) for s in ["Portfolio (monthly rebalanced)", "Main benchmark (monthly)",
+                                                                     "MSCI World (IWDA)", "Block A"]], ignore_index=True)
+    return returns, {"Portfolio (monthly rebalanced)": "Portfolio", "Main benchmark (monthly)": "Benchmark",
+                     "MSCI World (IWDA)": "Benchmark", "Block A": "Block"}
+
+
+def with_model(data: public.PublicData, layer: bool = True) -> public.PublicData:
+    data.tables = public.gather_model(model_tables(layer), *model_returns())
+    data.model_run, data.model_download = "20261201-231701", "20261130-2330"
+    return data
+
+
+def test_gather_model_takes_the_allowed_columns_only(project):
+    tables = public.gather_model(model_tables(), *model_returns())
+    assert set(tables) == {"returns", "series_groups", *public.BACKTEST_TABLES, *public.LAYER_TABLES}
+    assert all("n_weeks" not in t.columns for t in tables.values())  # counts are left behind
+    assert "return" not in tables["returns"].columns  # the export's daily returns are not needed on the site
+    assert "Scenario A" in tables["risk_scenarios"].columns  # columns named in config/analysis.yaml
+    assert set(public.gather_model(model_tables(layer=False), *model_returns())) == {"returns", "series_groups",
+                                                                                      *public.BACKTEST_TABLES}
+
+
+@pytest.mark.parametrize("change, message", [
+    (lambda t: t.pop("risk_var"), r"misses \['risk_var'\]"),
+    (lambda t: t.pop("layer_stress"), "the separate layer misses"),
+    (lambda t: t.update(performance_full=t["performance_full"].assign(ann_return=3534.35)), "too large"),
+    (lambda t: t.update(risk_scenarios=t["risk_scenarios"].assign(**{"Cash 1404.35": 0.01})), "looks like an amount"),
+    (lambda t: t.update(layer_scenarios=t["layer_scenarios"].assign(scenario="gold of 1404.35")), "looks like an amount"),
+    (lambda t: t.update(risk_correlation=t["risk_correlation"].assign(correlation=400.0)), "too large"),
+    # a table whose columns come from config/analysis.yaml takes every column as its kind: a new count is refused
+    (lambda t: t.update(risk_stress=t["risk_stress"].assign(n_days=400.0)), "too large for a fraction"),
+    # a small whole number in such a table (a count, or an amount in whole euros) is refused for its type
+    (lambda t: t.update(risk_stress=t["risk_stress"].assign(n_windows=3)), "not floats"),
+    (lambda t: t.update(risk_factor_betas=t["risk_factor_betas"].assign(R2=1)), "not floats"),
+])
+def test_gather_model_refuses(change, message):
+    tables = model_tables()
+    change(tables)
+    with pytest.raises(public.PrivacyError, match=message):
+        public.gather_model(tables, *model_returns())
+
+
+def test_the_backtest_and_gold_pages(project):
+    p, _ = project
+    files = build.build_site(gathered(p))
+    pages = {n: files[n].decode("utf-8") for n in files if n.endswith(".html")}
+    assert set(pages) == {"index.html", "live.html", "backtest.html", "gold.html", "method.html"}
+    backtest, gold = pages["backtest.html"], pages["gold.html"]
+    assert "the lines after it stay the backtest" in backtest and "live record starts here" in backtest  # rules section 7
+    assert '"legendonly"' in backtest and "Click a name in the legend" in backtest  # Block A hidden, the defaults shown
+    assert '<td class="stat">0.80</td>' in backtest and '<td class="pct">+5.00%</td>' in backtest
+    assert "run 20261201-231701 on market download 20261130-2330" in backtest
+    assert "GOLD: performance" in gold and "Nothing about the holding itself is published" in gold
+    assert "n_weeks" not in backtest + gold and "400" not in public.visible_text(backtest + gold)
+    without = build.build_site(with_model(gathered(p), layer=False))["gold.html"].decode("utf-8")
+    assert "no separate layer yet" in without
+
+
+def test_a_backtest_without_the_portfolio_scenarios_is_refused(project):
+    p, _ = project
+    data = gathered(p)
+    data.tables["risk_scenarios"] = data.tables["risk_scenarios"].assign(series="Block A")
+    with pytest.raises(public.PrivacyError, match="no row 'Portfolio'"):
+        build.build_site(data)
+
+
+
+def test_pages_show_no_bare_number(project):
+    """Every number on a page is formatted by its kind: a cell without a class is a label or a date, never a number."""
+    import re
+    p, _ = project
+    files = build.build_site(gathered(p))
+    for name in ("backtest.html", "gold.html", "live.html"):
+        for cell in re.findall(r"<td>([^<]*)</td>", files[name].decode("utf-8")):
+            assert cell == "–" or not re.fullmatch(r"[+\-]?[\d.,]+%?", cell), (name, cell)
+
+
+def test_coverage_is_shown_apart_and_unsigned(project):
+    p, _ = project
+    data = gathered(p)
+    stress = data.tables["risk_stress"]
+    data.tables["risk_stress"] = pd.concat([stress, stress.assign(series="coverage at start", **{"Scenario A": 0.9})],
+                                           ignore_index=True)
+    page = build.build_site(data)["backtest.html"].decode("utf-8")
+    assert "<td>coverage at start</td>" not in page and "with price data at the start of each window: Scenario A 90.00%" in page
+
+
+def test_the_allowlist_takes_what_portfolio_run_writes(analysis, tmp_path):
+    """On the real model and risk stages (the frozen baseline): every allowed table passes, and every column the
+    stages write is either allowed or one of the excluded counts, so a new column needs a decision."""
+    from portfolio_analysis.model.layer_stage import COLUMNS as LAYER_COLUMNS
+    pipeline.write_analysis(analysis, tmp_path / "model", tmp_path / "powerbi", {"run": "output/runs/x", "raw_folder": "y"})
+    tables = {f.stem: pd.read_parquet(f) for f in (tmp_path / "model").glob("*.parquet")}
+    returns = pd.read_parquet(tmp_path / "powerbi" / "fact_returns.parquet")
+    series = pd.read_parquet(tmp_path / "powerbi" / "dim_series.parquet")
+    out = public.gather_model(tables, returns, dict(zip(series["series"], series["group"])))
+    assert set(public.BACKTEST_TABLES) <= set(out)
+    for name in public.BACKTEST_TABLES:
+        if public.ANY not in public.ALLOWED[name]:
+            assert set(tables[name].columns) - set(public.ALLOWED[name]) <= EXCLUDED, name
+    for name in public.LAYER_TABLES:  # the baseline has no layer: compare with the columns the layer stage writes
+        assert set(LAYER_COLUMNS[name]) - EXCLUDED == set(public.ALLOWED[name]), name
+
+
+EXCLUDED = {"n_weeks"}  # counts the site leaves out on purpose
+
+
+@pytest.mark.parametrize("breach, message", [
+    ("changed_file", "are not the files run"),
+    ("export_of_another_run", "another run"),
+    ("no_manifest", "no run manifest names"),
+    ("missing_table", "misses ['risk_var']"),
+    ("changed_config", "would not show today's selection"),
+])
+def test_command_refuses_a_model_analysis_that_is_not_its_runs(project, monkeypatch, capsys, breach, message):
+    p, _ = project
+    write_public_model(p.root)
+    model, powerbi = p.root / "data" / "processed" / "model", p.root / "output" / "powerbi"
+    manifest = p.root / "output" / "runs" / "20261201-231701" / "manifest.json"
+    if breach == "changed_file":
+        pd.read_parquet(model / "performance_full.parquet").assign(sharpe=2.0).to_parquet(model / "performance_full.parquet")
+    elif breach == "export_of_another_run":
+        (powerbi / "run.json").write_text(json.dumps({"run": "output/runs/20261101-000000"}), encoding="utf-8")
+    elif breach == "no_manifest":
+        manifest.unlink()
+    elif breach == "missing_table":
+        (model / "risk_var.parquet").unlink()
+    else:
+        m = json.loads(manifest.read_text(encoding="utf-8"))
+        m["inputs_sha256"] = {"config/portfolio.yaml": "0" * 64}
+        manifest.write_text(json.dumps(m), encoding="utf-8")
+    assert run_site(p, monkeypatch) == 1
+    out = capsys.readouterr().out
+    assert message in out and not (p.root / "site").exists(), out
+    if breach == "changed_config":  # a draft shows it, with the warning
+        assert run_site(p, monkeypatch, "--draft") == 0

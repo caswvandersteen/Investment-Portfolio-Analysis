@@ -527,9 +527,9 @@ def write_folder(files: dict[str, bytes], target: Path) -> None:
 
 
 def cmd_site(args: argparse.Namespace) -> int:
-    from .cockpit.data import Project, changed_config, final_measurements, read_runs, writer_of
+    from .cockpit.data import OutputError, Project, changed_config, final_measurements, read_model, read_runs, writer_of
     from .site.build import build_site
-    from .site.public import PrivacyError, gather
+    from .site.public import PrivacyError, gather, gather_model
 
     started = dt.datetime.now().astimezone()
     print("portfolio site" + (" (draft)" if args.draft else ""))
@@ -567,12 +567,27 @@ def cmd_site(args: argparse.Namespace) -> int:
             findings.append(Finding("WARN", "Public site", f"{name} changed since run {run.name} measured {dates[-1]}; the "
                                                            "site shows that measurement as it was made"))
         data = gather(Path(args.live_dir), Path(args.docs_dir), dates, run.name, run.download)
+        # the backtest and the layer: only an analysis that is the output of its run, with the export of the same run
+        model = read_model(project, runs)
+        refused = [n.text for n in model.notices if n.level == "error"]
+        if model.run is None or model.returns is None or refused:
+            raise PrivacyError("the model analysis cannot be published as it is: "
+                               + "; ".join(refused or [n.text for n in model.notices] or ["no run manifest names it"]))
+        # the backtest page says "today's selection": an analysis made before a change of the configuration is not
+        changed = changed_config(project, model.run)
+        if changed and not args.draft:
+            raise PrivacyError(f"{changed} changed since run {model.run.name} made the model analysis, so it would not show "
+                               "today's selection; run `portfolio run` first")
+        for n in model.notices:
+            findings.append(Finding("WARN", "Public site", f"model analysis: {n.text}"))
+        data.tables = gather_model(model.tables, model.returns, model.groups)
+        data.model_run, data.model_download = model.run.name, model.download
         files = build_site(data)
         write_folder(files, out_dir)
         outputs = {f"{pipeline._rel(out_dir)}/{name}": raw.sha256(out_dir / name) for name in sorted(files)}
         extra["measurement_date"] = dates[-1].isoformat()
-    except (PrivacyError, OSError, ValueError, KeyError) as exc:
-        findings.append(Finding("ERROR", "Public site", str(exc)))
+    except (PrivacyError, OutputError, OSError, ValueError, KeyError, TypeError, AssertionError) as exc:
+        findings.append(Finding("ERROR", "Public site", f"{type(exc).__name__}: {exc}" if not isinstance(exc, PrivacyError) else str(exc)))
     manifest = pipeline.write_manifest(run_dir, command, result.config, [], None, outputs, started, findings, extra)
     _print_findings(findings)
     print(f"Run manifest: {manifest}")

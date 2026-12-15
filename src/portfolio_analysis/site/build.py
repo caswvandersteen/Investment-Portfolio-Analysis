@@ -1,6 +1,7 @@
 """The pages of the public site (D44), built in memory from PublicData and scanned before anything is written."""
 
 import html
+import re
 
 import pandas as pd
 from plotly.offline import get_plotlyjs
@@ -8,14 +9,27 @@ from plotly.offline import get_plotlyjs
 from ..cockpit import charts
 from ..live import report, rules
 from . import public
-from .public import FRACTION, PublicData
+from .public import ALLOWED, ANY, DATE, FRACTION, INDEX, LABEL, STATISTIC, PublicData
 
 REPO = "https://github.com/caswvandersteen/Investment-Portfolio-Analysis"
 NOTICE = ("This site is not investment advice. It shows returns, weights and percentages only, never amounts. "
           "The backtest describes how today's selection would have behaved, with hindsight; only the live record, "
           "measured from 31 October 2026 under rules fixed in advance, says something about how the portfolio is managed.")
 SITE = "Thesis-driven portfolio"
-NAV = [("index.html", "Home"), ("live.html", "Live record"), ("method.html", "Method")]
+NAV = [("index.html", "Home"), ("live.html", "Live record"), ("backtest.html", "Backtest"), ("gold.html", "Gold"),
+       ("method.html", "Method")]
+DEFAULT_SERIES = ["Portfolio (monthly rebalanced)", "Main benchmark (monthly)", "MSCI World (IWDA)"]
+PORTFOLIO_ROW = "Portfolio"  # the row of the portfolio in risk_scenarios (model/risk_stage.py)
+COVERAGE_ROW = "coverage at start"  # the row of risk_stress that is a share of the target weights, not a return
+# fractions that are levels rather than returns: shown without a sign
+UNSIGNED = {"ann_vol", "tracking_error", "confidence", "capital weight", "listing", "economic", "VaR 1d", "ES 1d", "VaR 1m", "ES 1m"}
+BACKTEST_NOTE = ("Backtest: how today's selection would have behaved from 2019, with hindsight. It says nothing about how "
+                 "the portfolio is managed; that is the live record, which is never chained to it. The dashed line marks "
+                 "31 October 2026, the start of the live record; the lines after it stay the backtest (measurement rules, "
+                 "section 7).")
+GOLD_NOTE = ("The market series of gold (Xetra-Gold, in euro) from 2019, analysed next to the backtest of the portfolio. "
+             "It is history, not a prediction, and not part of the live record. The dashed line marks 31 October 2026, "
+             "the start of the live record.")
 
 CSS = """
 :root { color-scheme: light dark; --text: #191919; --muted: #666; --line: #ddd; --surface: #fff; --accent: #257de0; }
@@ -90,6 +104,41 @@ def page(name: str, title: str, body: str, data: PublicData) -> str:
 """
 
 
+def frame_table(name: str, frame: pd.DataFrame) -> str:
+    """A table of the allowlist, each cell formatted by the kind of its column (the kind the privacy check used)."""
+    allowed = ALLOWED[name]
+    header, rows = [str(c) for c in frame.columns], []
+    for record in frame.itertuples(index=False):
+        row = []
+        for column, x in zip(frame.columns, record):
+            kind = allowed.get(column, allowed.get(ANY))
+            if isinstance(x, float) and pd.isna(x):
+                row.append(("", "–"))
+            elif kind == FRACTION:
+                row.append(("pct", pct(x, signed=column not in UNSIGNED)))
+            elif kind in (STATISTIC, INDEX):
+                row.append(("stat", f"{x:.2f}"))
+            elif kind == DATE:
+                row.append(("", f"{pd.Timestamp(x):%Y-%m-%d}"))
+            else:
+                row.append(("", str(x)))
+        rows.append(row)
+    return table(header, rows)
+
+
+def model_source(data: PublicData) -> str:
+    if not data.model_run or not data.model_download:
+        raise public.PrivacyError("the model analysis has no run or download to name; it is not published")
+    through = f"{pd.Timestamp(data.tables['returns']['date'].max()):%Y-%m-%d}"
+    return (f"<p class=\"notice\">Analysis made by run {esc(data.model_run)} on market download {esc(data.model_download)}, "
+            f"with prices up to {esc(through)}. The full period and the last sub-period include the days after the start of "
+            "the live record: they remain the backtest of the model portfolio, not the live record.</p>")
+
+
+def div_id(*parts: str) -> str:
+    return re.sub(r"[^a-z0-9-]+", "-", "-".join(parts).lower())
+
+
 def report_link(month: str) -> str:
     return f'<a href="{REPO}/blob/main/docs/live/{esc(month)}.md">{esc(month)}</a>'
 
@@ -106,8 +155,8 @@ def home(data: PublicData) -> str:
     cards = "".join(f'<div class="kpi">{esc(label)}<b>{esc(value)}</b></div>' for label, value in kpis)
     body = f"""
 <p>A thesis-driven equity portfolio, held in pies grouped in two blocks, measured every calendar month-end against
-rules fixed before the first measurement. This site shows the live record, and later the backtest of today's selection
-and the market series of gold, in percent.</p>
+rules fixed before the first measurement. This site shows the live record, the backtest of today's selection and the
+market series of gold, in percent.</p>
 <h2>Latest measurement: {esc(data.latest)}</h2>
 <div class="kpis">{cards}</div>
 <p>{len(data.monthly)} month(s) live. No annualised figures before 12 months and no risk measures before 6 months
@@ -166,6 +215,81 @@ def live(data: PublicData) -> str:
     return page("live.html", "Live record", "\n".join(parts), data)
 
 
+def backtest(data: PublicData) -> str:
+    t = data.tables
+    returns = t["returns"]
+    series = list(dict.fromkeys(returns["series"]))
+    shown = [x for x in DEFAULT_SERIES if x in series]
+    parts = [f'<p class="notice">{esc(BACKTEST_NOTE)}</p>', model_source(data),
+             "<h2>Growth and drawdown</h2><p>Click a name in the legend to show or hide a series.</p>",
+             figure(charts.growth(returns, series, shown), "backtest-growth", INDEX),
+             figure(charts.drawdown(returns, series, shown), "backtest-drawdown", FRACTION),
+             "<h2>Performance</h2>"]
+    for name, title in [("performance_full", "Full period"), ("performance_subperiods", "Sub-periods"),
+                        ("performance_pies", "Pies against their benchmarks"), ("real_returns", "Real returns (annualised)"),
+                        ("real_returns_subperiods", "Real returns per sub-period (annualised)")]:
+        parts += [f"<h3>{esc(title)}</h3>", frame_table(name, t[name])]
+    parts.append("<h2>Risk</h2>")
+    for name, title in [("risk_var", "Value at risk and expected shortfall (losses)"),
+                        ("risk_contribution", "Risk contribution per pie"), ("risk_contribution_blocks", "Risk contribution per block"),
+                        ("block_correlation", "Correlation of block A and block B"),
+                        ("risk_correlation", "Correlation between the pies"),
+                        ("risk_real_rate", "Sensitivity to the real interest rate"), ("risk_factor_betas", "Factor betas"),
+                        ("currency_exposure", "Currency exposure")]:
+        parts += [f"<h3>{esc(title)}</h3>", frame_table(name, t[name])]
+    rolling = t["risk_rolling"]
+    labels = list(dict.fromkeys(rolling["series"]))
+    correlations, volatilities = [x for x in labels if x.startswith("corr")], [x for x in labels if x.startswith("vol")]
+    if sorted(correlations + volatilities) != sorted(labels):
+        raise public.PrivacyError(f"risk_rolling has measures of an unknown kind: {sorted(set(labels) - set(correlations + volatilities))}")
+    if correlations:
+        parts.append(figure(charts.rolling(rolling, correlations, "Backtest: rolling correlation", ".2f"), "backtest-corr", FRACTION))
+    if volatilities:
+        parts.append(figure(charts.rolling(rolling, volatilities, "Backtest: rolling volatility (annualised)", ".0%"),
+                            "backtest-vol", FRACTION))
+    scenarios = t["risk_scenarios"]
+    columns = [c for c in scenarios.columns if c != "series"]
+    row = scenarios[scenarios["series"] == PORTFOLIO_ROW]
+    if row.empty:
+        raise public.PrivacyError(f"risk_scenarios has no row {PORTFOLIO_ROW!r}")
+    parts += ["<h2>Scenarios and stress</h2>", "<h3>Scenarios (factor model)</h3>",
+              figure(charts.scenario_bars(columns, [float(row.iloc[0][c]) for c in columns], "Scenarios: the portfolio"),
+                     "backtest-scenarios", FRACTION),
+              frame_table("risk_scenarios", scenarios),
+              "<h3>Historical stress windows</h3>",
+              frame_table("risk_stress", t["risk_stress"][t["risk_stress"]["series"] != COVERAGE_ROW]),
+              *([f"<p>Share of the target weights with price data at the start of each window: "
+                 + ", ".join(f"{esc(c)} {esc(pct(float(v), False))}" for c, v in coverage.iloc[0].drop("series").items())
+                 + ".</p>"] if not (coverage := t["risk_stress"][t["risk_stress"]["series"] == COVERAGE_ROW]).empty else []),
+              "<h3>Taiwan shock</h3>", frame_table("taiwan_totals", t["taiwan_totals"])]
+    return page("backtest.html", "Backtest", "\n".join(parts), data)
+
+
+def gold(data: PublicData) -> str:
+    t = data.tables
+    intro = ("<p>Physical gold is a separate layer next to the equity portfolio (decisions D35 to D39): its market series, "
+             "priced by Xetra-Gold, is analysed next to the portfolio, but it is not part of the model portfolio, the "
+             "backtest or the live record. Nothing about the holding itself is published.</p>")
+    if "layer_performance" not in t:
+        return page("gold.html", "Gold", intro + "<p>This analysis has no separate layer yet.</p>", data)
+    parts = [intro, f'<p class="notice">{esc(GOLD_NOTE)}</p>', model_source(data)]
+    for layer in dict.fromkeys(t["layer_performance"]["layer"]):
+        own = {n: f[f["layer"] == layer].drop(columns="layer") for n, f in t.items() if n.startswith("layer_")}
+        rolling = own["layer_rolling"]
+        scenarios = own["layer_scenarios"]
+        parts += [f"<h2>{esc(layer)}: performance</h2>", frame_table("layer_performance", own["layer_performance"]),
+                  f"<h2>{esc(layer)}: correlation with the portfolio</h2>", frame_table("layer_correlation", own["layer_correlation"]),
+                  figure(charts.rolling(rolling, list(dict.fromkeys(rolling["series"])), f"{layer}: rolling correlation", ".2f"),
+                         div_id("gold", layer, "rolling"), FRACTION),
+                  f"<h2>{esc(layer)}: real interest rate and factors</h2>",
+                  frame_table("layer_real_rate", own["layer_real_rate"]), frame_table("layer_factor_betas", own["layer_factor_betas"]),
+                  f"<h2>{esc(layer)}: scenarios and stress windows</h2>",
+                  figure(charts.scenario_bars(list(scenarios["scenario"]), [float(x) for x in scenarios["return"]],
+                                              f"{layer}: scenarios (factor model)"), div_id("gold", layer, "scenarios"), FRACTION),
+                  frame_table("layer_scenarios", scenarios), frame_table("layer_stress", own["layer_stress"])]
+    return page("gold.html", "Gold", "\n".join(parts), data)
+
+
 def method(data: PublicData) -> str:
     body = f"""
 <h2>The live record</h2>
@@ -176,8 +300,9 @@ money-weighted return (MWR) is shown next to it. The portfolio is compared with 
 benchmark per pie and with the model portfolio at its target weights, and reconciled with the values shown in the
 Trading 212 app.</p>
 <h2>The backtest</h2>
-<p>Everything before 31 October 2026 is a backtest of today's selection and contains hindsight. The backtest and the
-live record are never chained into one series.</p>
+<p>Everything before 31 October 2026 is a backtest of today's selection and contains hindsight: the positions were
+chosen knowing how they did. The backtest and the live record are never chained into one series. The model analysis
+(performance, risk, scenarios) and the market series of gold are made by <code>portfolio run</code>.</p>
 <h2>Privacy</h2>
 <p>The site is built by <code>portfolio site</code> from the outputs of the measurement on the owner's computer. It
 receives an allowlist of tables with returns, weights and percentages; every number and text is checked, and the
@@ -191,7 +316,8 @@ written pages are scanned once more before they are published. Amounts never lea
 
 def build_site(data: PublicData) -> dict[str, bytes]:
     """The files of site/, built in memory; layer 3 runs on every page before anything is returned."""
-    pages = {"index.html": home(data), "live.html": live(data), "method.html": method(data)}
+    pages = {"index.html": home(data), "live.html": live(data), "backtest.html": backtest(data), "gold.html": gold(data),
+             "method.html": method(data)}
     public.scan_pages(pages)
     files = {name: text.encode("utf-8") for name, text in pages.items()}
     files["assets/style.css"] = CSS.lstrip().encode("utf-8")

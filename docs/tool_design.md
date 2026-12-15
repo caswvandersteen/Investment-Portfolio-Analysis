@@ -364,7 +364,13 @@ whole and carries a run.json naming the run. The tables of version 1.0 in
   workflow `.github/workflows/pages.yml` publishes the committed folder.
   Measurements made before `report.json` existed (30 November and
   31 December 2026) show their monthly returns, and link to their monthly
-  report for the pie weights and the reconciliation.
+  report for the pie weights and the reconciliation. The backtest and gold
+  pages take the allowed tables of `data/processed/model/` and the growth and
+  drawdown series of `output/powerbi/`, only when they are the files their
+  `portfolio run` wrote; counts and the mixed risk summary are left out. A
+  table whose columns are named in `config/analysis.yaml` (sub-periods,
+  scenarios, windows, factors) takes every other column as the kind on the
+  allowlist, so a new column of another kind stops the build.
 
 Every command says what it did and where the results are.
 

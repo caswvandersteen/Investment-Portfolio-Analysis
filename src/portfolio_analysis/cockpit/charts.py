@@ -123,7 +123,8 @@ def _mark_inception(fig: go.Figure) -> None:
                        showarrow=False, xanchor="right", yanchor="bottom", font={"size": 11, "color": NEUTRAL})
 
 
-def _lines(frame: pd.DataFrame, series: list[str], column: str, title: str, y_format: str, value_column="series") -> go.Figure:
+def _lines(frame: pd.DataFrame, series: list[str], column: str, title: str, y_format: str, value_column="series",
+           shown: list[str] | None = None) -> go.Figure:
     unknown = sorted(set(series) - set(frame[value_column]))
     assert not unknown, f"no {column} for {unknown}"
     fig = _figure(BACKTEST, title, y_format)
@@ -131,19 +132,20 @@ def _lines(frame: pd.DataFrame, series: list[str], column: str, title: str, y_fo
     for s in series:
         rows = frame[frame[value_column] == s]
         colour, dash = _style(s, order)
-        fig.add_scatter(x=rows["date"], y=rows[column], name=s, mode="lines", line={"color": colour, "width": 2, "dash": dash})
+        fig.add_scatter(x=rows["date"], y=rows[column], name=s, mode="lines", line={"color": colour, "width": 2, "dash": dash},
+                        visible=True if shown is None or s in shown else "legendonly")
     _mark_inception(fig)
     return fig
 
 
-def growth(returns: pd.DataFrame, series: list[str]) -> go.Figure:
-    """Growth of 1 euro in the backtest, as `portfolio run` exported it (fact_returns.growth)."""
-    return _lines(returns, series, "growth", "Backtest: growth of 1 euro (today's selection, with hindsight)", ".2f")
+def growth(returns: pd.DataFrame, series: list[str], shown: list[str] | None = None) -> go.Figure:
+    """Growth of 1 euro in the backtest, as `portfolio run` exported it (fact_returns.growth); `shown` on, the rest in the legend."""
+    return _lines(returns, series, "growth", "Backtest: growth of one euro (today's selection, with hindsight)", ".2f", shown=shown)
 
 
-def drawdown(returns: pd.DataFrame, series: list[str]) -> go.Figure:
+def drawdown(returns: pd.DataFrame, series: list[str], shown: list[str] | None = None) -> go.Figure:
     """Drawdown from the previous peak in the backtest, as exported (fact_returns.drawdown)."""
-    return _lines(returns, series, "drawdown", "Backtest: drawdown from the previous peak", ".0%")
+    return _lines(returns, series, "drawdown", "Backtest: drawdown from the previous peak", ".0%", shown=shown)
 
 
 def rolling(frame: pd.DataFrame, series: list[str], title: str, y_format: str = ".2f") -> go.Figure:
