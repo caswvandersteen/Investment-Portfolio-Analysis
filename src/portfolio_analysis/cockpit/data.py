@@ -99,12 +99,13 @@ class Run:
         return [f for f in self.findings if f["level"] in ("WARN", "ERROR")]
 
 
-def read_runs(project: Project) -> tuple[list[Run], list[Notice]]:
-    """Every run manifest, newest first; a manifest that cannot be read is a notice, not a silent gap."""
+def read_runs(project: Project, runs_dir: Path | None = None) -> tuple[list[Run], list[Notice]]:
+    """Every run manifest (in project.runs_dir, or `runs_dir`), newest first; one that cannot be read is a notice."""
     runs, notices = [], []
-    if not project.runs_dir.exists():
-        return [], [Notice("warning", f"no run manifests in {project.runs_dir}: no `portfolio` command has run in this folder")]
-    for path in sorted(project.runs_dir.glob("*/manifest.json")):
+    runs_dir = Path(runs_dir) if runs_dir is not None else project.runs_dir
+    if not runs_dir.exists():
+        return [], [Notice("warning", f"no run manifests in {runs_dir}: no `portfolio` command has run in this folder")]
+    for path in sorted(runs_dir.glob("*/manifest.json")):
         try:
             m = json.loads(path.read_text(encoding="utf-8"))
             download = m.get("market_raw_folder") or (Path(m["raw_folder"]).name if m.get("raw_folder") else None)
@@ -211,10 +212,15 @@ def read_market_info(project: Project) -> tuple[MarketInfo | None, list[Notice]]
 
 def measurement_dates(project: Project) -> list[dt.date]:
     """The final measurements in output/live/, oldest first: folders named after a measurement date (no drafts or backups)."""
-    if not project.live_dir.exists():
+    return final_measurements(project.live_dir)
+
+
+def final_measurements(live_dir: Path) -> list[dt.date]:
+    """measurement_dates for a live folder; also used by `portfolio site`."""
+    if not Path(live_dir).exists():
         return []
     out = []
-    for p in project.live_dir.iterdir():
+    for p in Path(live_dir).iterdir():
         try:
             d = dt.date.fromisoformat(p.name)
         except ValueError:

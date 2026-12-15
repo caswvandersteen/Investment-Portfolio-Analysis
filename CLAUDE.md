@@ -44,10 +44,13 @@ the step I asked for.
 - Tests: `python -m pytest` (all must pass before a change is done).
 - The package `src/portfolio_analysis` is installed in editable mode
   (`pip install -e .`), with the `portfolio` command: `check`, `data`, `run`,
-  `live`, `pricelist`, `balance` and `cockpit` (`docs/tool_design.md`, section 5).
+  `live`, `pricelist`, `balance`, `cockpit` and `site` (`docs/tool_design.md`, section 5).
 - The cockpit (D42) is a Streamlit app in `src/portfolio_analysis/cockpit/`:
   it only reads outputs and computes nothing; new numbers belong in the
   commands that write outputs, with tests.
+- The public site (D44) is built by `portfolio site` from an allowlist in
+  `src/portfolio_analysis/site/public.py`; a table or column reaches the
+  site only by adding it there, with its kind of number and a test.
 - Power BI Desktop is in Dutch: use Dutch menu names when you give me steps.
 
 ## Repository layout
@@ -73,6 +76,8 @@ the step I asked for.
 - `powerbi/` – Power BI project (`.pbip`, model as TMDL, no data cache).
 - `docs/` – `measurement_rules.md`, `tool_design.md`, monthly live reports in
   `docs/live/` (public, no amounts), dashboard screenshots and PDF.
+- `site/` – the public site built by `portfolio site` (tracked and **public**,
+  percentages only); `.github/workflows/pages.yml` publishes it unchanged.
 
 ## Rules that must not be broken
 

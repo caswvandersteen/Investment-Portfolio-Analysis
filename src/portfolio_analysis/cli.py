@@ -11,6 +11,8 @@
     portfolio pricelist --date YYYY-MM-DD   closing prices and ECB rates on a date (output/pricelist/<date>.xlsx)
     portfolio balance --date YYYY-MM-DD     local balance sheet with physical gold (output/balance/<date>/, private)
     portfolio cockpit                       the private cockpit in the browser, on localhost only (reads outputs)
+    portfolio site                          build the public site into site/ (percentages only; committed code only)
+    portfolio site --draft                  the same on uncommitted changes, into output/site_draft/ (private)
 
 Run it from the repository root.
 """
@@ -18,6 +20,7 @@ Run it from the repository root.
 import argparse
 import datetime as dt
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -476,7 +479,113 @@ def build_parser() -> argparse.ArgumentParser:
     cockpit.add_argument("--project-dir", default=".", help="the folder whose outputs are shown (default: the current folder)")
     cockpit.add_argument("--port", type=int, default=8501, help="local port (default: 8501)")
     cockpit.set_defaults(func=cmd_cockpit)
+
+    site = commands.add_parser("site", help="build the public site into site/ (percentages only), for GitHub Pages")
+    site.add_argument("--draft", action="store_true",
+                      help="also on uncommitted changes; writes to output/site_draft/ (private) instead of site/")
+    site.add_argument("--config-dir", default="config", help="folder with the config files (default: config)")
+    site.add_argument("--reference-dir", default="data/reference", help="folder with the reference files (default: data/reference)")
+    site.add_argument("--live-dir", default="output/live", help="folder with the live results per date (default: output/live)")
+    site.add_argument("--docs-dir", default="docs/live", help="folder with the monthly reports (default: docs/live)")
+    site.add_argument("--output-dir", default="site", help="folder for the site (default: site; with --draft: output/site_draft)")
+    site.add_argument("--runs-dir", default="output/runs", help="folder for run manifests (default: output/runs)")
+    site.set_defaults(func=cmd_site)
     return parser
+
+
+SITE_FILES = re.compile(r"(?:[\w\-]+\.html|assets/[\w.\-]+|\.nojekyll)")
+
+
+def write_folder(files: dict[str, bytes], target: Path) -> None:
+    """Replace `target` as a whole with `files`: written next to it first, then swapped, so a failure leaves the old one.
+
+    Only a folder that holds nothing but a previous site (pages, assets/, .nojekyll) is replaced: a mistyped
+    --output-dir such as `output` must never delete private outputs.
+    """
+    import shutil
+
+    target = Path(target)
+    if target.exists():
+        found = [p.relative_to(target).as_posix() for p in target.rglob("*") if p.is_file()]
+        foreign = [f for f in found if not SITE_FILES.fullmatch(f)]
+        if foreign or (found and ".nojekyll" not in found):
+            raise OSError(f"{target} holds other files than a site built by `portfolio site` "
+                          f"({(foreign or found)[:3]}); it is not replaced")
+    tmp, old = target.with_name(target.name + ".tmp"), target.with_name(target.name + ".old")
+    for folder in (tmp, old):
+        if folder.exists():
+            shutil.rmtree(folder)
+    for name, content in files.items():
+        path = tmp / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+    if target.exists():
+        target.rename(old)
+    tmp.rename(target)
+    if old.exists():
+        shutil.rmtree(old)
+
+
+def cmd_site(args: argparse.Namespace) -> int:
+    from .cockpit.data import Project, changed_config, final_measurements, read_runs, writer_of
+    from .site.build import build_site
+    from .site.public import PrivacyError, gather
+
+    started = dt.datetime.now().astimezone()
+    print("portfolio site" + (" (draft)" if args.draft else ""))
+    print()
+    result = run_checks(Path(args.config_dir), Path(args.reference_dir))
+    if result.errors:
+        _print_findings(result.findings)
+        print("Result: the configuration has errors (see `portfolio check`); no site was built.")
+        return 1
+    status = pipeline._git("status", "--porcelain")
+    if status and not args.draft:
+        print("ERROR  the working tree has uncommitted changes; the public site is only built from committed code and configuration.")
+        print("       Commit first, or run with --draft to see a draft in output/site_draft/ (private).")
+        return 1
+    out_dir = Path("output/site_draft") if args.draft and args.output_dir == "site" else Path(args.output_dir)
+    command = "portfolio site" + (" --draft" if args.draft else "")
+    run_dir = pipeline.new_run_dir(Path(args.runs_dir), started)
+    findings, outputs, extra = [f for f in result.findings if f.level != "INFO"], {}, {"draft": args.draft}
+
+    project = Project(Path(".").resolve())
+    dates = final_measurements(Path(args.live_dir))
+    try:
+        if not dates:
+            raise PrivacyError(f"no final live measurement in {args.live_dir}; run `portfolio live` first")
+        runs, _ = read_runs(project, Path(args.runs_dir))
+        folder = Path(args.live_dir) / dates[-1].isoformat()
+        run, written, notices = writer_of(runs, project, folder, "daily.parquet")
+        if run is None or notices:
+            raise PrivacyError(f"the measurement of {dates[-1]} is not the one its run wrote, or no run manifest names it: "
+                               + "; ".join(n.text for n in notices))
+        shown = ["monthly.parquet"] + (["report.json"] if (folder / "report.json").exists() else [])
+        if not set(shown) <= written:
+            raise PrivacyError(f"{sorted(set(shown) - written)} in {folder} were not written by run {run.name}")
+        for name in changed_config(project, run):
+            findings.append(Finding("WARN", "Public site", f"{name} changed since run {run.name} measured {dates[-1]}; the "
+                                                           "site shows that measurement as it was made"))
+        data = gather(Path(args.live_dir), Path(args.docs_dir), dates, run.name, run.download)
+        files = build_site(data)
+        write_folder(files, out_dir)
+        outputs = {f"{pipeline._rel(out_dir)}/{name}": raw.sha256(out_dir / name) for name in sorted(files)}
+        extra["measurement_date"] = dates[-1].isoformat()
+    except (PrivacyError, OSError, ValueError, KeyError) as exc:
+        findings.append(Finding("ERROR", "Public site", str(exc)))
+    manifest = pipeline.write_manifest(run_dir, command, result.config, [], None, outputs, started, findings, extra)
+    _print_findings(findings)
+    print(f"Run manifest: {manifest}")
+    n_err, warn_text = _counts(findings)
+    if n_err:
+        print(f"Result: {n_err} error{'s' if n_err != 1 else ''}, {warn_text}. No site was written.")
+        return 1
+    pages = sorted(n for n in files if n.endswith(".html"))
+    print(f"Result: OK, {warn_text}. {len(pages)} pages written to {out_dir}: {', '.join(pages)}.")
+    if not args.draft:
+        print("Check the change with `git status` and `git diff --stat site/` before it is committed; it is public once pushed.")
+        print("Until site/ is committed (or restored), a new build is refused, because the working tree has changes.")
+    return 0
 
 
 def cockpit_command(port: int) -> list[str]:

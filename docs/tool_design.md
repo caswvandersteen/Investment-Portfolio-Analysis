@@ -253,6 +253,8 @@ src/portfolio_analysis/
   balance.py               local balance sheet with physical gold (private)
   cockpit/                 the private cockpit (D42): loaders with their sources, Plotly
                            figures, Streamlit pages; reads outputs, never writes
+  site/                    the public site (D44): the allowlist and privacy checks
+                           (public.py) and the pages (build.py)
   sql/                     DuckDB data-quality queries
   pipeline.py              stages, run manifest
   cli.py                   `portfolio` commands
@@ -352,6 +354,17 @@ whole and carries a run.json naming the run. The tables of version 1.0 in
   the report is built from) and `position_weights.parquet` to
   `output/live/<date>/`: the weight of each position in its pie and in the
   portfolio (D43).
+- `portfolio site`: the public site (D44) into `site/`, from the final
+  measurements in `output/live/` (only `monthly.parquet` of the latest and
+  the `report.json` of each date are read) and the monthly reports in
+  `docs/live/`. Refuses uncommitted changes and a measurement whose files are
+  not those its run wrote; `--draft` writes to `output/site_draft/` instead.
+  The site is built in memory, passes the three privacy layers, and replaces
+  `site/` as a whole. Cas reviews the change before it is committed; the
+  workflow `.github/workflows/pages.yml` publishes the committed folder.
+  Measurements made before `report.json` existed (30 November and
+  31 December 2026) show their monthly returns, and link to their monthly
+  report for the pie weights and the reconciliation.
 
 Every command says what it did and where the results are.
 

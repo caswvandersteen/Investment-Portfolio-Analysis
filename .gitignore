@@ -164,8 +164,10 @@ venv.bak/
 # Rope project settings
 .ropeproject
 
-# mkdocs documentation
-/site
+# mkdocs documentation: not used; site/ is the public site of `portfolio site` (D44) and is tracked
+# the folders `portfolio site` writes next to site/ while it swaps them
+/site.tmp/
+/site.old/
 
 # mypy
 .mypy_cache/
