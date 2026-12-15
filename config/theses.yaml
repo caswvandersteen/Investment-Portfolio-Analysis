@@ -1,0 +1,227 @@
+# Theses of the portfolio and what would prove them wrong (docs/tool_design.md, D46).
+# Public file: statements, criteria and reasons, never an amount.
+#
+# The first versions were drafted from the columns Functie and Kernthesis of the
+# portfolio workbook; the statements, criteria and limits were chosen before the
+# thesis monitor evaluated any of them. Once committed, a version is never
+# edited: a change is a new version, a review is recorded under `reviews`.
+#
+# Units: a return is a fraction (-0.2 is -20%); a level is in percent (2.5 is
+# 2.5%), its change over a window in percentage points; a correlation lies
+# between -1 and 1. A criterion is met when the value is strictly above or below
+# its limit, and triggers after `for_months` evaluated month-ends in a row; a
+# trigger means "review due", never a buy or sell signal.
+# Windows: 3m, 12m, since (the start of the version); levels also `level`; the
+# correlation only 52w. Each window counts only once it lies wholly after the
+# start: the month-end on or after the later of valid_from and the commit date.
+#
+# The comments "backtest" give, as context for a limit, the spread of the signal
+# from 2019 to November 2026 and how often the limit would have triggered. The
+# backtest is today's selection with hindsight: it shows what is unusual, not
+# what is likely, and the limits were not chosen to avoid triggering.
+
+theses:
+  - id: complementary_blocks
+    scope: portfolio
+    versions:
+      - valid_from: 2026-12-15
+        reason: First version, written before the thesis monitor evaluates it.
+        statement: >
+          Block A (quality, technological infrastructure, the AI chain) and block B
+          (energy, metals, the shift of economic weight) respond to different
+          drivers: inflation, interest rates and geopolitics move them in different
+          ways, so their returns do not move closely together for long.
+        wrong_if:
+          # backtest: median 0.5, highest 0.9 (Covid crash); triggered once (2020)
+          - signal: block_correlation
+            window: 52w
+            above: 0.7
+            for_months: 6
+
+  - id: block_b_scarcity
+    scope: block
+    subject: B
+    versions:
+      - valid_from: 2026-12-15
+        reason: First version, written before the thesis monitor evaluates it.
+        statement: >
+          Physical scarcity, monetary debasement and the shift of economic weight
+          away from the old power bloc make commodities, precious metals and
+          emerging markets gain against developed-market equity over a cycle:
+          block B does not lag block A heavily for long.
+        wrong_if:
+          # backtest: within 36 months of a start, triggered for 14% of start months
+          - signal: commodities_usd
+            window: since
+            below: -0.2
+            for_months: 3
+          # backtest 12m: 5th percentile -22%, median -5%; triggered twice (both 2020)
+          - signal: block_b_vs_a
+            window: 12m
+            below: -0.2
+            for_months: 3
+        # Gold and emerging markets are tested in the theses of their pies
+        # (monetary_lever, multipolar_shift), so that one move gives one review.
+
+  # Block A has no signal of its own (block A against the world is not one of the
+  # eleven signals of D46); its three pies carry it below. A new signal is a new decision.
+
+  - id: quality_compounders
+    scope: pie
+    subject: Kwaliteit
+    versions:
+      - valid_from: 2026-12-15
+        reason: First version, written before the thesis monitor evaluates it.
+        statement: >
+          Defensive foundation: a concentrated selection of scarce compounders with
+          moats and pricing power keeps up with the broad quality factor over a
+          cycle; if it lags the factor for long, the selection adds nothing over
+          the factor.
+        wrong_if:
+          # backtest: 5th percentile -20%, median +5% (benchmark IWQU); triggered once (2026)
+          - signal: pie_vs_benchmark
+            pie: Kwaliteit
+            window: 12m
+            below: -0.15
+            for_months: 3
+          # backtest: within 24 months of a start, triggered for 7% of start months
+          - signal: pie_vs_benchmark
+            pie: Kwaliteit
+            window: since
+            below: -0.15
+            for_months: 6
+
+  - id: thematic_infrastructure
+    scope: pie
+    subject: Thematisch
+    versions:
+      - valid_from: 2026-12-15
+        reason: First version, written before the thesis monitor evaluates it.
+        statement: >
+          Structural infrastructure around technological transitions, plus two
+          deliberately bounded asymmetric options, beats world equity over a cycle;
+          a lasting lag means the transitions are priced in or the selection is
+          wrong.
+        wrong_if:
+          # backtest: 5th percentile -21%, median +6% (benchmark IWDA); triggered once (2022)
+          - signal: pie_vs_benchmark
+            pie: Thematisch
+            window: 12m
+            below: -0.2
+            for_months: 3
+          # backtest: within 24 months of a start, triggered for 11% of start months
+          - signal: pie_vs_benchmark
+            pie: Thematisch
+            window: since
+            below: -0.2
+            for_months: 6
+
+  - id: ai_bottlenecks
+    scope: pie
+    subject: AI Boom
+    versions:
+      - valid_from: 2026-12-15
+        reason: First version, written before the thesis monitor evaluates it.
+        statement: >
+          Direct growth lever: the bottlenecks of the AI chain, deliberately bounded
+          in weight, keep up with the AI theme as a whole over a cycle; a lasting
+          lag means the bottlenecks no longer capture the value of the chain.
+        wrong_if:
+          # backtest only since 2025 (benchmark AIQU): lowest -5%, median +13%; never triggered
+          - signal: pie_vs_benchmark
+            pie: AI Boom
+            window: 12m
+            below: -0.2
+            for_months: 3
+          # backtest too short to say how often this would trigger
+          - signal: pie_vs_benchmark
+            pie: AI Boom
+            window: since
+            below: -0.2
+            for_months: 6
+
+  - id: energy_needed_longer
+    scope: pie
+    subject: Energie
+    versions:
+      - valid_from: 2026-12-15
+        reason: First version, written before the thesis monitor evaluates it.
+        statement: >
+          Physical scarcity and a geopolitical breaking point: energy, across the
+          whole chain from fossil fuels to nuclear, is needed longer and more
+          strongly than expected; the selection keeps up with the broad energy
+          benchmark over a cycle.
+        wrong_if:
+          # backtest since 2024 (benchmark 70% WNRG, 30% NUCL): lowest -9.8%, median +5%; never triggered
+          - signal: pie_vs_benchmark
+            pie: Energie
+            window: 12m
+            below: -0.1
+            for_months: 3
+          # backtest since 2023: never below -5% within 24 months of a start
+          - signal: pie_vs_benchmark
+            pie: Energie
+            window: since
+            below: -0.1
+            for_months: 6
+          # the only signal close to the theme itself; backtest: 5th percentile -19%; triggered once (2020)
+          - signal: commodities_usd
+            window: 12m
+            below: -0.15
+            for_months: 3
+
+  - id: monetary_lever
+    scope: pie
+    subject: Mijnbouw
+    versions:
+      - valid_from: 2026-12-15
+        reason: First version, written before the thesis monitor evaluates it.
+        statement: >
+          Monetary lever: precious metals plus strategic metals with structurally
+          tight supply gain against world equity over a cycle.
+        wrong_if:
+          # backtest: within 36 months of a start, triggered for 17% of start months
+          - signal: gold_vs_world
+            window: since
+            below: -0.2
+            for_months: 6
+          # backtest since 2022 (benchmark 65% GDX, 35% COPX): lowest -9%; never triggered
+          - signal: pie_vs_benchmark
+            pie: Mijnbouw
+            window: 12m
+            below: -0.1
+            for_months: 3
+          # backtest: never below -10% within 24 months of a start
+          - signal: pie_vs_benchmark
+            pie: Mijnbouw
+            window: since
+            below: -0.1
+            for_months: 6
+
+  - id: multipolar_shift
+    scope: pie
+    subject: Multipolaire Wereldorde
+    versions:
+      - valid_from: 2026-12-15
+        reason: First version, written before the thesis monitor evaluates it.
+        statement: >
+          The shift of economic weight away from the West: markets outside the old
+          power bloc, including the middle powers between the blocs, gain against
+          world equity over a cycle as the dominance of the West declines.
+        wrong_if:
+          # backtest: 5th percentile -16%, median -6%; triggered once (2021)
+          - signal: em_vs_world
+            window: 12m
+            below: -0.15
+            for_months: 3
+          # backtest: within 36 months of a start, triggered for 22% of start months
+          - signal: em_vs_world
+            window: since
+            below: -0.2
+            for_months: 6
+          # backtest: 5th percentile -21%, median -5% (benchmark EIMI); triggered once (2026)
+          - signal: pie_vs_benchmark
+            pie: Multipolaire Wereldorde
+            window: 12m
+            below: -0.2
+            for_months: 3
