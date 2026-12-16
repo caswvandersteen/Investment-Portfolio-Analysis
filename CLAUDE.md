@@ -131,6 +131,9 @@ missing value in the configuration fails `portfolio check`.
 - The quantity snapshot identifies positions by ticker and pie, not by ISIN:
   map it through `config/instruments.csv` and assert that every row matches.
 - In the Trading 212 app, the value of a pie includes the cash inside it.
+- Git dates the theses and the scenario settings (D46): merge branches with a
+  merge commit, never rebase or squash commits that touch `config/theses.yaml`
+  or `config/analysis.yaml`, which would give them a new date.
 - Measurement dates are calendar month-ends. On a weekend, prices and ECB rates
   are those of the last business day before it; the app values are still
   recorded on the month-end itself.

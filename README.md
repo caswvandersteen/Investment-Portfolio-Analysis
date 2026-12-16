@@ -40,7 +40,7 @@ published.
 | `portfolio live --date YYYY-MM-DD` | The live measurement up to a month-end, from the broker export and the values recorded in the app; writes the monthly report to [`docs/live/`](docs/live/). Refuses to run on uncommitted changes. |
 | `portfolio pricelist --date YYYY-MM-DD` | Closing prices and ECB rates on a date, as a reference spreadsheet. |
 | `portfolio balance --date YYYY-MM-DD` | The balance sheet on a measurement date, with the physical gold: by asset class, currency (gold as XAU), inside or outside the financial system and jurisdiction. Written locally only, never published. |
-| `portfolio cockpit` | A private dashboard in the browser on the outputs of the other commands: the latest measurement, the live record with pie and position weights, runs and checks, the model analysis (backtest), the gold layer and the balance sheet. It runs on this computer only (localhost), reads and never writes, and names the run each number comes from. |
+| `portfolio cockpit` | A private dashboard in the browser on the outputs of the other commands: the latest measurement, the live record with pie and position weights, runs and checks, the model analysis (backtest), the gold layer, the balance sheet and the thesis monitor. It runs on this computer only (localhost), reads and never writes, and names the run each number comes from. |
 | `portfolio site` | Builds the public site into `site/`, published by GitHub Pages: the live record, the backtest and gold as a market series, in percent, and the method. It receives an allowlist of tables with returns, weights and percentages, checks every number and text, and scans the written pages before anything is written. Runs on committed code only; `--draft` writes a private preview to `output/site_draft/`. |
 
 `--offline YYYYMMDD-HHMM` makes `data` and `run` use a stored raw download
@@ -70,8 +70,12 @@ with criteria that would prove it wrong, and committed before they are tested:
 Git dates them, and a criterion only counts on data after that date. A committed
 thesis is never edited; a change is a new version with its reason. At every
 month-end `portfolio run` computes eleven market and portfolio signals and
-reports, per thesis, whether a criterion was met and a review is due. The
-monitor never calls a thesis wrong and never gives a buy or sell signal.
+reports, per thesis, whether a criterion was met and a review is due. It also
+compares the market moves of the last 3 and 12 months with the five scenarios
+of `config/analysis.yaml`, by direction, and says which one they resemble or
+that none fits. The private cockpit shows all of it on the page "Thesis
+monitor". The monitor never calls a thesis wrong and never gives a buy or sell
+signal.
 
 ## Power BI dashboard
 

@@ -51,6 +51,11 @@ scenarios:   # factor moves per world
 taiwan:
   usd_move: 0.05   # dollar appreciation versus the euro assumed in a geopolitical shock
 
+monitor:   # thesis monitor: which scenario the market resembles (D46, points 5 and 10; Cas, 16 December 2026)
+  scenario_fit_limit: 0.7   # below this cosine for the best scenario, no scenario fits (fixed before the first result)
+  scenario_min_months: 24   # month-ends with a move needed before a factor's moves are scaled
+  scenario_fixed_on: 2026-12-16   # the date these settings and the scenarios were fixed; earlier month-ends are context
+
 drivers:   # shared drivers of energy and mining (notebook 01)
   pies: ["Energie", "Mijnbouw"]
   map:   # category -> driver

@@ -401,6 +401,12 @@ def _check_analysis(cfg: Config, out: Collector) -> None:
     for world, shocks in a["scenarios"].items():
         if set(shocks) != SCENARIO_FACTORS:
             out.error(f"{loc} scenarios.{world}", f"factors must be exactly {sorted(SCENARIO_FACTORS)}")
+        elif all(v == 0 for v in shocks.values()):
+            out.error(f"{loc} scenarios.{world}", "all moves are 0: the scenario has no direction to compare with")
+    if not 0 < a["monitor"]["scenario_fit_limit"] < 1:
+        out.error(f"{loc} monitor.scenario_fit_limit", "must be above 0 and below 1 (a cosine)")
+    if a["monitor"]["scenario_min_months"] < 2:
+        out.error(f"{loc} monitor.scenario_min_months", "must be at least 2 (a standard deviation needs two moves)")
     for level in a["var"]["confidence"] + [a["var"]["backtest_confidence"]]:
         if not 0 < level < 1:
             out.error(f"{loc} var", f"confidence level {level} is not between 0 and 1")
@@ -682,6 +688,8 @@ def run_checks(config_dir: Path, reference_dir: Path, online: bool = False,
         out.info("analysis.yaml", "content checks skipped until the errors above are fixed")
     from .monitor.stage import check as check_theses  # imported here: the monitor uses this module's Collector
     check_theses(Path(config_dir), cfg, out)
+    from .monitor.settings import check_settings
+    check_settings(Path(config_dir), out)
 
     symbols = None
     if online:

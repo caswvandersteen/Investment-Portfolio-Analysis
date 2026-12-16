@@ -377,6 +377,7 @@ ANALYSIS_SCHEMA = {
     "rolling": {"correlation_weeks": "int", "volatility_days": "int"},
     "scenarios": "worlds",
     "taiwan": {"usd_move": "number"},
+    "monitor": {"scenario_fit_limit": "number", "scenario_min_months": "int", "scenario_fixed_on": "date"},
     "drivers": {"pies": "texts", "map": "text_map"},
     "display": {
         "econ_labels": "text_map", "pie_benchmark_labels": "text_map", "country_names": "text_map",

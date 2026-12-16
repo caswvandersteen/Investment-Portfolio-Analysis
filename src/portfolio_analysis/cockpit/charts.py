@@ -3,7 +3,9 @@
 The figures only draw what they are given: no returns are chained and no
 weights computed here. Every figure is tagged with the record it shows,
 `live` or `backtest`, in `layout.meta["record"]`; the two are never drawn in
-one figure (measurement rules, section 7), which the tests check. Colours
+one figure (measurement rules, section 7), which the tests check. The thesis
+monitor's figures are tagged `monitor`: market signals and the model portfolio,
+never the live record. Colours
 follow the entity, in a fixed order (the first three slots of the reference
 palette are colour-blind safe together), and percentages are formatted by
 the axis, not by multiplying.
@@ -14,7 +16,7 @@ import plotly.graph_objects as go
 
 from ..live import report, rules
 
-LIVE, BACKTEST = "live", "backtest"
+LIVE, BACKTEST, MONITOR = "live", "backtest", "monitor"  # the monitor: market signals and the model portfolio (D46)
 
 # Fixed colour per entity (never by rank): portfolio, main benchmark, model portfolio
 PORTFOLIO, BENCHMARK, MODEL = "#257de0", "#f47230", "#00b894"
@@ -22,7 +24,7 @@ NEUTRAL = "#8a8a8a"
 
 
 def _figure(record: str, title: str, y_format: str | None = None) -> go.Figure:
-    assert record in (LIVE, BACKTEST)
+    assert record in (LIVE, BACKTEST, MONITOR)
     fig = go.Figure()
     fig.update_layout(meta={"record": record}, title=title, hovermode="x unified", legend={"orientation": "h", "y": -0.15},
                       margin={"l": 10, "r": 10, "t": 50, "b": 10})
@@ -160,6 +162,62 @@ def scenario_bars(labels: list[str], values: list[float], title: str) -> go.Figu
     fig.update_xaxes(tickformat="+.0%", zeroline=True, zerolinecolor=NEUTRAL)
     fig.update_yaxes(autorange="reversed")
     fig.update_layout(showlegend=False, hovermode="closest")
+    return fig
+
+
+# ---------------------------------------------------------------------------- thesis monitor (D46)
+
+LIMIT = "#ec4647"  # the limit of a criterion or of the scenario comparison
+
+
+def _vertical(fig: go.Figure, x: pd.Timestamp, text: str) -> None:
+    fig.add_shape(type="line", x0=x, x1=x, y0=0, y1=1, yref="paper", line={"color": NEUTRAL, "width": 1, "dash": "dash"})
+    fig.add_annotation(x=x, y=1, yref="paper", text=text, showarrow=False, xanchor="right", yanchor="bottom",
+                       font={"size": 11, "color": NEUTRAL})
+
+
+def criterion_history(context: pd.Series, evaluated: pd.Series, limit: float, start: pd.Timestamp | None, title: str,
+                      y_format: str, suffix: str = "") -> go.Figure:
+    """One criterion over time: its signal before the thesis (context only), the evaluated values after it, and the limit."""
+    fig = _figure(MONITOR, title, y_format)
+    if suffix:
+        fig.update_yaxes(ticksuffix=suffix)
+    if not context.empty:
+        fig.add_scatter(x=context.index, y=context.values, name="before the thesis (context only)", mode="lines",
+                        line={"color": NEUTRAL, "width": 1.5, "dash": "dot"})
+    if not evaluated.empty:
+        fig.add_scatter(x=evaluated.index, y=evaluated.values, name="evaluated", mode="lines+markers",
+                        line={"color": PORTFOLIO, "width": 2}, marker={"size": 8})
+    fig.add_hline(y=limit, line={"color": LIMIT, "width": 1.5, "dash": "dash"}, annotation_text="limit",
+                  annotation_position="top left")
+    if start is not None:
+        _vertical(fig, start, "the thesis counts from here")
+    return fig
+
+
+def scenario_cosines(frame: pd.DataFrame, limit: float, title: str) -> go.Figure:
+    """The cosine of each scenario at one month-end (scenario, cosine), best first, with the limit."""
+    fig = _figure(MONITOR, title, None)
+    fig.add_bar(x=frame["cosine"], y=frame["scenario"], orientation="h", marker_color=PORTFOLIO,
+                hovertemplate="%{x:.2f}<extra>%{y}</extra>")
+    fig.add_vline(x=limit, line={"color": LIMIT, "width": 1.5, "dash": "dash"}, annotation_text="limit")
+    fig.update_xaxes(range=[-1, 1], tickformat=".1f", zeroline=True, zerolinecolor=NEUTRAL)
+    fig.update_yaxes(autorange="reversed")
+    fig.update_layout(showlegend=False, hovermode="closest")
+    return fig
+
+
+def scenario_history(fit: pd.DataFrame, scenarios: list[str], limit: float, decided: pd.Timestamp, title: str) -> go.Figure:
+    """The cosine of each scenario over time (one horizon); the colour follows the scenario, in the order given."""
+    fig = _figure(MONITOR, title, ".1f")
+    for i, name in enumerate(scenarios):
+        rows = fit[fit["scenario"] == name].sort_values("month_end")
+        fig.add_scatter(x=rows["month_end"], y=rows["cosine"], name=name, mode="lines",
+                        line={"color": MORE_COLOURS[i % len(MORE_COLOURS)], "width": 2})
+    fig.add_hline(y=limit, line={"color": LIMIT, "width": 1.5, "dash": "dash"}, annotation_text="limit",
+                  annotation_position="top left")
+    fig.update_yaxes(range=[-1, 1])
+    _vertical(fig, decided, "limit fixed here; before it is context only")
     return fig
 
 

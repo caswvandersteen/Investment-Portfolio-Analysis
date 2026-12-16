@@ -7,7 +7,7 @@ import streamlit as st
 
 from .. import charts, ui
 from ..data import (OutputError, Project, latest_per_command, live_status, measurement_dates, read_live, read_market_info,
-                    read_runs)
+                    read_monitor, read_runs)
 
 
 def render(project: Project, today: dt.date | None = None) -> None:
@@ -51,6 +51,20 @@ def render(project: Project, today: dt.date | None = None) -> None:
         cols[2].metric("Model analysis on download", market.model_raw_folder or "none")
         st.caption(f"Source: data/processed/market/run.json, written by run {market.run}; raw download {market.raw_folder}")
     ui.notices(market_notices)
+
+    st.subheader("Thesis monitor")
+    try:
+        m = read_monitor(project, runs)
+    except OutputError as exc:
+        st.info(str(exc))
+    else:
+        due = m.review_due()
+        if due:
+            st.warning(f"Review due for {len(due)} thesis(es): {', '.join(due)}. See the page Thesis monitor.")
+        elif m.tables["status"].empty:
+            st.info("No theses recorded yet.")
+        else:
+            st.success(f"No review due for the {len(m.tables['status'])} theses.")
 
     st.subheader("Warnings and errors of the latest run of each command")
     rows = [{"command": kind, "run": r.name, "started": r.started.strftime("%Y-%m-%d %H:%M"), "result": r.result,

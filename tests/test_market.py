@@ -608,9 +608,9 @@ def test_sql_checks(bad_rows, fx_rate, failing):
 
 def config_without_live(folder: Path) -> Path:
     """A copy of config/ like the configuration the baseline was made with: the live symbols left empty and the
-    separate layer (gold, D35) left out."""
+    separate layer (gold, D35) and the theses (D46, which need their Git history) left out."""
     import csv
-    shutil.copytree(ROOT / "config", folder)
+    shutil.copytree(ROOT / "config", folder, ignore=shutil.ignore_patterns("theses.yaml"))
     path = folder / "instruments.csv"
     rows = list(csv.reader(io.StringIO(path.read_text(encoding="utf-8"), newline="")))
     cols = [rows[0].index("live_symbol"), rows[0].index("live_currency")]

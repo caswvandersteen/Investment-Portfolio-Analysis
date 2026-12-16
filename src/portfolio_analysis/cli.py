@@ -248,10 +248,19 @@ def _monitor_summary(monitor) -> str:
     signals, status = monitor.tables["signals"], monitor.status
     latest = signals["month_end"].max().date() if not signals.empty else "no complete month"
     if status.empty:
-        return f"Thesis monitor: signals up to {latest}; no theses recorded yet."
-    counts = status["status"].value_counts()
-    parts = ", ".join(f"{n} {s}" for s, n in counts.items())
-    return f"Thesis monitor: signals up to {latest}; {len(status)} theses: {parts}."
+        line = f"Thesis monitor: signals up to {latest}; no theses recorded yet."
+    else:
+        counts = status["status"].value_counts()
+        parts = ", ".join(f"{n} {s}" for s, n in counts.items())
+        line = f"Thesis monitor: signals up to {latest}; {len(status)} theses: {parts}."
+    fit = monitor.tables["scenario_fit"]
+    best = fit[(fit["rank"] == 1) & (fit["month_end"].dt.date == latest)] if not signals.empty else fit.iloc[0:0]
+    if best.empty:
+        return line + " No scenario comparison at that month-end."
+    words = [f"{r.horizon} {r.scenario} ({r.cosine:.2f})" if r.fits else
+             f"{r.horizon} no scenario fits (closest {r.scenario}, {r.cosine:.2f})" for r in best.itertuples()]
+    context = " (context only: before the limit was fixed)" if best["context"].all() else ""
+    return line + f" Scenarios{context}: " + "; ".join(words) + "."
 
 
 def cmd_live(args: argparse.Namespace) -> int:

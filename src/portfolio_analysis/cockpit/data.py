@@ -49,6 +49,10 @@ class Project:
         return self.root / "output" / "powerbi"
 
     @property
+    def monitor_dir(self) -> Path:
+        return self.root / "data" / "processed" / "monitor"
+
+    @property
     def live_dir(self) -> Path:
         return self.root / "output" / "live"
 
@@ -424,6 +428,62 @@ def read_model(project: Project, runs: list[Run]) -> ModelAnalysis:
     except (OSError, ValueError, KeyError) as exc:
         notices.append(Notice("error", f"output/powerbi/ cannot be read ({exc!r}); run `portfolio run`"))
     return ModelAnalysis(tables, returns, groups, run, download, notices)
+
+
+# ---------------------------------------------------------------------------- thesis monitor
+
+# what the status, the model portfolio of the signals and the scenario limit depend on
+MONITOR_INPUTS = [*CONFIG_FILES, "config/theses.yaml"]
+
+
+@dataclass
+class ThesisMonitor:
+    """The outputs of the monitor stage of `portfolio run` (D46): data/processed/monitor/."""
+
+    tables: dict[str, pd.DataFrame]  # signals, theses, evaluations, status, scenario_moves, scenario_fit
+    run: Run | None
+    download: str | None
+    notices: list[Notice]
+
+    def review_due(self) -> list[str]:
+        """The theses whose status asks for a review."""
+        from ..monitor.evaluate import PIE_GONE, REVIEW_DUE
+        status = self.tables["status"]
+        return list(status.loc[status["status"].isin([REVIEW_DUE, PIE_GONE]), "thesis"])
+
+
+def read_monitor(project: Project, runs: list[Run]) -> ThesisMonitor:
+    """The thesis monitor of the latest `portfolio run`; a missing table is an error notice, not an empty page."""
+    from ..monitor.stage import MONITOR_TABLES
+    folder = project.monitor_dir
+    if not (folder / "run.json").exists():
+        raise OutputError(f"no thesis monitor in {folder}; run `portfolio run`")
+    try:
+        info = _read_json(folder / "run.json")
+        tables = {n: pd.read_parquet(folder / f"{n}.parquet") for n in MONITOR_TABLES if (folder / f"{n}.parquet").exists()}
+    except (OSError, ValueError, KeyError) as exc:
+        raise OutputError(f"the thesis monitor in {folder} cannot be read ({exc!r}); run `portfolio run`") from exc
+    missing = [n for n in MONITOR_TABLES if n not in tables]
+    if missing:
+        raise OutputError(f"the thesis monitor misses {missing}; run `portfolio run`")
+    from ..monitor.evaluate import CRITERION_COLUMNS
+    from ..monitor.scenarios import FIT_COLUMNS, MOVE_COLUMNS
+    for name, columns in [("criteria", CRITERION_COLUMNS), ("scenario_moves", MOVE_COLUMNS), ("scenario_fit", FIT_COLUMNS)]:
+        lacking = [c for c in columns if c not in tables[name].columns]
+        if lacking:
+            raise OutputError(f"{name} in {folder} lacks {lacking}: it was written by an older version; run `portfolio run`")
+    run, _, notices = writer_of(runs, project, folder, "status.parquet")
+    if run is not None:
+        for name in MONITOR_INPUTS:
+            path = project.resolve(name)
+            if name in run.inputs and not _same_text(path, run.inputs[name]):
+                notices.append(Notice("warning", f"{name} changed since run {run.name} made this evaluation; the signals, "
+                                                 "the status or the scenario limit may not be current. Run `portfolio run`"))
+            elif name not in run.inputs and path.exists():
+                notices.append(Notice("warning", f"{name} did not exist when run {run.name} made this evaluation. Run "
+                                                 "`portfolio run`"))
+    download = Path(info["raw_folder"]).name if info.get("raw_folder") else None
+    return ThesisMonitor(tables, run, download, notices)
 
 
 # ---------------------------------------------------------------------------- balance sheet

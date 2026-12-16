@@ -1,8 +1,9 @@
 """The monitor stage of `portfolio run` and its part of `portfolio check` (D46, point 7).
 
 The stage computes the signals on the market data and the model portfolio of the
-run, and evaluates the recorded theses; `portfolio run` writes its four tables to
-data/processed/monitor/ with the other folders, or nothing when a stage fails.
+run, evaluates the recorded theses and compares the market with the scenarios
+(scenarios.py); `portfolio run` writes its seven tables to data/processed/monitor/
+with the other folders, or nothing when a stage fails.
 Without config/theses.yaml the signals are still computed and no thesis is
 evaluated, which the run reports.
 """
@@ -17,10 +18,11 @@ from ..config import Config, ConfigError
 from ..model.analysis import ModelResult
 from .evaluate import PIE_GONE, REVIEW_DUE, evaluate, start_of
 from .recorded import HistoryError, Recorded, recorded
+from .scenarios import HORIZONS, scenario_tables
 from .signals import MonitorError, monthly_data, signal_table
 from .theses import AMOUNT_HINT, FILE, check_theses, comment_amounts, read_theses
 
-MONITOR_TABLES = ["signals", "theses", "evaluations", "status"]
+MONITOR_TABLES = ["signals", "theses", "criteria", "evaluations", "status", "scenario_moves", "scenario_fit"]
 
 
 def _deleted(path: Path, cfg: Config) -> list[tuple[str, str]]:
@@ -108,7 +110,16 @@ def run_monitor(cfg: Config, md, model: ModelResult, config_dir: Path) -> Monito
             raise MonitorError(f"the Git history of config/theses.yaml cannot be read ({exc})") from None
         if rec.problems:
             raise MonitorError("; ".join(f"{loc} {msg}" for loc, msg in rec.problems))
-    tables = {"signals": signal_table(data), **evaluate(theses, rec, data)}
+    settings = cfg.analysis["monitor"]
+    tables = {"signals": signal_table(data), **evaluate(theses, rec, data),
+              **scenario_tables(data, cfg.analysis["scenarios"], settings["scenario_fit_limit"],
+                                settings["scenario_min_months"], cfg.analysis["backtest"]["start"],
+                                settings["scenario_fixed_on"])}
+    latest, fit = data.month_ends[-1], tables["scenario_fit"]
+    for horizon in HORIZONS:
+        if not ((fit["month_end"] == latest) & (fit["horizon"] == horizon)).any():
+            out.warn("Thesis monitor", f"no scenario comparison over {horizon} at the latest month-end {latest.date()}: a "
+                                       "factor move is missing or has too little history to be scaled")
     due = tables["status"][tables["status"]["status"].isin([REVIEW_DUE, PIE_GONE])]["thesis"].tolist()
     if due:
         out.warn("Thesis monitor", f"a criterion was met; review due for {', '.join(due)} (record the review in theses.yaml)")

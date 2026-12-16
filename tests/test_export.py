@@ -162,6 +162,7 @@ def test_cli_run_writes_everything(run_args, tmp_path, capsys):
     assert "Result: OK, 3 warnings. Written: market data to" in out and f"{len(TABLES)} Power BI tables" in out
     assert out.count("WARN   Thesis monitor: no ea_") == 2  # the baseline's ECB HICP ends in December 2025 (D46)
     assert "Thesis monitor: signals up to 2026-10-31; no theses recorded yet." in out
+    assert "Scenarios (context only: before the limit was fixed): 3m " in out and "; 12m " in out
     assert "Portfolio (monthly rebalanced):" in out and "Real returns up to 2025-12" in out
     assert len(list((tmp_path / "processed" / "market").glob("*.parquet"))) == len(pipeline.MARKET_FILES)
     assert len(list((tmp_path / "processed" / "model").glob("*.parquet"))) == len(NB04_TABLES) + len(RISK_TABLES) + 1 + len(EXTRA_TABLES) + len(LAYER_TABLES)

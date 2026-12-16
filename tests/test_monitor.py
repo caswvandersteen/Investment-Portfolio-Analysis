@@ -299,7 +299,8 @@ def test_portfolio_check_reports_the_theses(tmp_path):
     write(commit_dir, THESIS)
     result = run_checks(commit_dir, REFERENCE_DIR)
     assert not result.errors
-    assert sum("not committed yet" in f.message for f in result.findings) == 2
+    assert sum("not committed yet" in f.message for f in result.findings if f.location.startswith("theses.yaml")) == 2
+    assert any(f.level == "INFO" and "scenario settings are not committed yet" in f.message for f in result.findings)
     git(project, "add", "config/theses.yaml")
     git(project, "commit", "-q", "-m", "theses", date="2026-12-20")
     write(commit_dir, THESIS.replace("below: -0.05", "below: -0.08"))
@@ -820,3 +821,265 @@ def test_signals_on_the_baseline(cfg, md, baseline_model, tmp_path):  # noqa: F8
     for end in [me("2022-12-31"), me("2024-06-30"), me("2026-10-31")]:
         friday = rolling.index[rolling.index <= end].max()
         assert corr[end] == pytest.approx(rolling[friday], abs=1e-12)
+
+
+# ---------------------------------------------------------------------------- the scenario comparison (D46, points 5 and 10)
+
+from portfolio_analysis.monitor import scenarios as sc  # noqa: E402
+
+FACTORS = list(sc.FACTOR_SIGNALS)
+
+
+def hand_moves() -> dict[pd.Timestamp, list[float]]:
+    """The 3-month moves of the four factors in `hand_data`, written out (world, real yield, USD, commodities)."""
+    return {
+        me("2027-03-31"): [1.10 * 1.00 * 0.95 / (1.02 * 0.99) - 1, 1.4 - 1.0, 1.02 * 0.99 - 1, 1 / (1.02 * 0.99) - 1],
+        me("2027-04-30"): [1.00 * 0.95 * 1.02 / 0.99 - 1, 1.6 - 1.2, 0.99 - 1, 1 / 0.99 - 1],
+        me("2027-05-31"): [0.95 * 1.02 * 1.01 - 1, 2.0 - 1.5, 0.0, 0.0],
+        me("2027-06-30"): [1.02 * 1.01 * 1.00 - 1, 2.1 - 1.4, 0.0, 0.0],
+    }
+
+
+def hand_cosine(a, b) -> float:
+    return sum(x * y for x, y in zip(a, b)) / (sum(x * x for x in a) ** 0.5 * sum(y * y for y in b) ** 0.5)
+
+
+SHOCKS = {"Up": {"world equity (USD)": 0.1, "real yield (pp)": 0.5, "USD": 0.0, "commodities (USD)": 0.0},
+          "Down": {"world equity (USD)": -0.2, "real yield (pp)": -1.0, "USD": 0.05, "commodities (USD)": -0.1}}
+
+
+def test_the_moves_are_scaled_by_their_spread_up_to_the_month_end():
+    tables = sc.scenario_tables(hand_data(), SHOCKS, 0.7, 3, dt.date(2027, 1, 1), dt.date(2026, 12, 16))
+    moves, fit = tables["scenario_moves"], tables["scenario_fit"]
+    assert set(moves["horizon"]) == {"3m"} and set(fit["horizon"]) == {"3m"}  # no 12-month window in seven month-ends
+    hand = hand_moves()
+    for m, values in hand.items():
+        rows = moves[moves["month_end"] == m].set_index("factor").loc[FACTORS]
+        assert list(rows["move"]) == pytest.approx(values, abs=1e-12)
+    # two moves are not enough with a minimum of three: no scale and no comparison yet
+    early = moves[moves["month_end"] == me("2027-04-30")]
+    assert early["std"].isna().all() and early["scaled"].isna().all() and list(early["observations"]) == [2] * 4
+    assert set(fit["month_end"]) == {me("2027-05-31"), me("2027-06-30")}
+
+    # at the end of May: the spread of the three moves up to then (sample standard deviation), never of later ones
+    m = me("2027-05-31")
+    history = [hand[d] for d in [me("2027-03-31"), me("2027-04-30"), m]]
+    stds = [float(np.std([h[i] for h in history], ddof=1)) for i in range(4)]
+    rows = moves[moves["month_end"] == m].set_index("factor").loc[FACTORS]
+    assert list(rows["std"]) == pytest.approx(stds, abs=1e-12)
+    scaled = [hand[m][i] / stds[i] for i in range(4)]
+    assert list(rows["scaled"]) == pytest.approx(scaled, abs=1e-12)
+    expected = {name: hand_cosine(scaled, [s[f] / stds[i] for i, f in enumerate(FACTORS)]) for name, s in SHOCKS.items()}
+    got = fit[fit["month_end"] == m].set_index("scenario")
+    assert got["cosine"].to_dict() == pytest.approx(expected, abs=1e-12)
+    best = max(expected, key=expected.get)
+    assert got.at[best, "rank"] == 1 and got["rank"].sort_values().tolist() == [1, 2]
+    assert got["fits"].to_dict() == {name: c >= 0.7 for name, c in expected.items()}
+    assert not got["context"].any()  # after the limit was fixed
+
+
+def test_a_scenario_in_the_same_direction_fits_whatever_its_size():
+    d = hand_data()
+    m = me("2027-06-30")
+    move = dict(zip(FACTORS, hand_moves()[m]))
+    worlds = {"Same": {f: 3 * v for f, v in move.items()}, "Opposite": {f: -0.5 * v for f, v in move.items()}}
+    fit = sc.scenario_tables(d, worlds, 0.99, 2, dt.date(2027, 1, 1), dt.date(2026, 12, 16))["scenario_fit"]
+    got = fit[fit["month_end"] == m].set_index("scenario")
+    assert got.at["Same", "cosine"] == pytest.approx(1.0, abs=1e-12) and got.at["Same", "fits"]
+    assert got.at["Opposite", "cosine"] == pytest.approx(-1.0, abs=1e-12) and not got.at["Opposite", "fits"]
+    assert got.at["Same", "rank"] == 1
+
+
+def test_a_factor_without_spread_or_value_is_not_compared():
+    d = hand_data()
+    d.levels["us_real_yield"] = 1.0  # never moves: no spread to scale by
+    tables = sc.scenario_tables(d, SHOCKS, 0.7, 2, dt.date(2027, 1, 1), dt.date(2026, 12, 16))
+    assert tables["scenario_fit"].empty
+    assert tables["scenario_moves"][tables["scenario_moves"]["factor"] == "real yield (pp)"]["std"].isna().all()
+    d = hand_data()
+    d.levels.loc[me("2027-06-30"), "us_real_yield"] = np.nan
+    fit = sc.scenario_tables(d, SHOCKS, 0.7, 2, dt.date(2027, 1, 1), dt.date(2026, 12, 16))["scenario_fit"]
+    assert me("2027-06-30") not in set(fit["month_end"])
+
+
+def test_a_window_before_the_backtest_does_not_count():
+    # with the backtest starting in February 2027, the window from 31 December 2026 to 31 March 2027 is left out
+    moves = sc.scenario_tables(hand_data(), SHOCKS, 0.7, 2, dt.date(2027, 2, 1), dt.date(2026, 12, 16))["scenario_moves"]
+    assert moves["month_end"].min() == me("2027-04-30")
+
+
+def test_a_backtest_from_mid_month_counts_from_the_next_month_end():
+    # from 15 January 2027 the close of 31 December 2026 is before the backtest: the first 3-month window ends in April
+    moves = sc.scenario_tables(hand_data(), SHOCKS, 0.7, 2, dt.date(2027, 1, 15), dt.date(2026, 12, 16))["scenario_moves"]
+    assert moves["month_end"].min() == me("2027-04-30")
+    moves = sc.scenario_tables(hand_data(), SHOCKS, 0.7, 2, dt.date(2027, 1, 1), dt.date(2026, 12, 16))["scenario_moves"]
+    assert moves["month_end"].min() == me("2027-03-31")
+
+
+def test_a_scenario_without_direction_is_never_ranked():
+    zero = {**SHOCKS, "Zero": {f: 0.0 for f in FACTORS}}
+    with pytest.raises(AssertionError, match="no direction"):
+        sc.scenario_tables(hand_data(), zero, 0.7, 2, dt.date(2027, 1, 1), dt.date(2026, 12, 16))
+
+
+def test_scenarios_on_the_baseline(cfg, md, baseline_model, tmp_path):  # noqa: F811
+    result = run_monitor(cfg, md, baseline_model, tmp_path)
+    moves, fit, signals = (result.tables[n] for n in ["scenario_moves", "scenario_fit", "signals"])
+    # 24 moves are needed: 3-month moves start at the end of April 2019, 12-month moves at the end of January 2020
+    first = fit.groupby("horizon")["month_end"].min()
+    assert first.to_dict() == {"3m": me("2021-03-31"), "12m": me("2021-12-31")}
+    assert fit["month_end"].max() == me("2026-10-31")
+    assert fit["context"].all()  # every baseline month-end lies before the limit was fixed
+    per_month = fit.groupby(["month_end", "horizon"])
+    assert (per_month.size() == 5).all() and all(sorted(r) == [1, 2, 3, 4, 5] for _, r in per_month["rank"])
+    assert (fit["fits"] == (fit["cosine"] >= cfg.analysis["monitor"]["scenario_fit_limit"])).all()
+    assert fit["cosine"].between(-1, 1).all()
+    # the moves are the monitor's signals
+    for factor, signal in sc.FACTOR_SIGNALS.items():
+        for horizon in ["3m", "12m"]:
+            mine = moves[(moves["factor"] == factor) & (moves["horizon"] == horizon)].set_index("month_end")["move"]
+            window = "3m" if horizon == "3m" else "12m"
+            theirs = signals[(signals["signal"] == signal) & (signals["window"] == window)].set_index("month_end")["value"]
+            assert mine.to_dict() == pytest.approx(theirs.to_dict(), abs=1e-15)
+    # the scale at a month-end uses the moves up to it only
+    m = me("2023-06-30")
+    rows = moves[(moves["horizon"] == "12m") & (moves["factor"] == "USD")].set_index("month_end")
+    assert rows.at[m, "std"] == pytest.approx(rows.loc[:m, "move"].std(ddof=1), abs=1e-15)
+
+
+def test_a_missing_factor_at_the_latest_month_end_warns(cfg, md, baseline_model, tmp_path):  # noqa: F811
+    stale = dataclasses.replace(md, real_yield=md.real_yield.loc[:"2026-09-30"])
+    result = run_monitor(cfg, stale, baseline_model, tmp_path)
+    warnings = [f.message for f in result.findings if f.level == "WARN"]
+    assert any("no us_real_yield at the latest month-end 2026-10-31" in w for w in warnings)
+    for horizon in ["3m", "12m"]:
+        assert any(f"no scenario comparison over {horizon} at the latest month-end 2026-10-31" in w for w in warnings)
+    assert me("2026-10-31") not in set(result.tables["scenario_fit"]["month_end"])
+
+
+# ---------------------------------------------------------------------------- the scenario settings and their date (D46, point 10)
+
+from portfolio_analysis.monitor.settings import check_settings  # noqa: E402
+
+SETTINGS = """scenarios:
+  "Up": {"world equity (USD)": 0.1, "real yield (pp)": 0.5, "USD": 0.0, "commodities (USD)": 0.0}
+monitor:
+  scenario_fit_limit: LIMIT
+  scenario_min_months: 24
+  scenario_fixed_on: FIXED
+"""
+
+
+def commit_settings(repo: Path, limit: str, fixed: str, date: str | None) -> None:
+    (repo / "analysis.yaml").write_text(SETTINGS.replace("LIMIT", limit).replace("FIXED", fixed), encoding="utf-8")
+    if date:
+        git(repo, "add", "analysis.yaml")
+        git(repo, "commit", "-q", "-m", "settings", date=date)
+
+
+def settings_findings(repo: Path, today=dt.date(2027, 6, 1)) -> list[tuple[str, str]]:
+    out = Collector()
+    check_settings(repo, out, today)
+    return [(f.level, f.message) for f in out.findings]
+
+
+def test_settings_committed_on_or_after_their_date_are_accepted(repo):
+    commit_settings(repo, "0.7", "2026-12-16", None)
+    assert [level for level, _ in settings_findings(repo, today=dt.date(2026, 12, 16))] == ["INFO"]  # not committed yet
+    commit_settings(repo, "0.7", "2026-12-16", "2026-12-16")
+    assert settings_findings(repo) == []
+    # a later change with a later date, committed on or before that date
+    commit_settings(repo, "0.6", "2027-03-01", "2027-03-01")
+    assert settings_findings(repo) == []
+
+
+def test_settings_dated_before_their_commit_are_refused(repo):
+    commit_settings(repo, "0.7", "2026-12-16", "2026-12-20")
+    assert any("before they were set on 2026-12-20" in m for level, m in settings_findings(repo) if level == "ERROR")
+
+
+def test_a_refused_commit_is_corrected_by_a_later_one(repo):
+    commit_settings(repo, "0.7", "2026-12-16", "2026-12-17")  # dated before its commit: refused
+    commit_settings(repo, "0.7", "2026-12-17", "2026-12-17")  # the correction
+    found = settings_findings(repo)
+    assert [level for level, _ in found] == ["INFO"] and "a later commit corrected it" in found[0][1]
+    # a refused change does not become the base: the next change is compared with the accepted settings
+    commit_settings(repo, "0.6", "2026-12-17", "2027-03-01")  # refused (no later date)
+    commit_settings(repo, "0.6", "2027-03-01", "2027-03-01")
+    assert [level for level, _ in settings_findings(repo)] == ["INFO", "INFO"]
+
+
+def test_first_settings_dated_before_today_are_refused_before_the_commit(repo):
+    commit_settings(repo, "0.7", "2026-12-16", None)
+    found = settings_findings(repo, today=dt.date(2026, 12, 17))
+    assert [level for level, _ in found] == ["ERROR"] and "not committed yet" in found[0][1]
+    assert [level for level, _ in settings_findings(repo, today=dt.date(2026, 12, 16))] == ["INFO"]
+
+
+def test_a_change_without_a_later_date_is_refused(repo):
+    commit_settings(repo, "0.7", "2026-12-16", "2026-12-16")
+    commit_settings(repo, "0.6", "2026-12-16", None)  # not committed: refused already
+    assert any("without a later scenario_fixed_on" in m for level, m in settings_findings(repo) if level == "ERROR")
+    commit_settings(repo, "0.6", "2026-12-16", "2027-02-01")  # and once committed it stays in the history
+    assert any("without a later scenario_fixed_on" in m for level, m in settings_findings(repo) if level == "ERROR")
+
+
+def test_a_new_date_without_a_change_is_refused(repo):
+    commit_settings(repo, "0.7", "2026-12-16", "2026-12-16")
+    commit_settings(repo, "0.7", "2026-11-01", None)
+    assert any("without a change of the settings" in m for level, m in settings_findings(repo) if level == "ERROR")
+
+
+def test_an_uncommitted_change_dated_before_today_is_refused(repo):
+    commit_settings(repo, "0.7", "2026-12-16", "2026-12-16")
+    commit_settings(repo, "0.6", "2027-01-10", None)
+    assert any("before they were set on 2027-02-01" in m
+               for level, m in settings_findings(repo, today=dt.date(2027, 2, 1)) if level == "ERROR")
+    assert [level for level, _ in settings_findings(repo, today=dt.date(2027, 1, 5))] == ["INFO"]
+
+
+def test_a_scenario_change_needs_a_later_date_too(repo):
+    commit_settings(repo, "0.7", "2026-12-16", "2026-12-16")
+    path = repo / "analysis.yaml"
+    path.write_text(path.read_text(encoding="utf-8").replace('"USD": 0.0', '"USD": 0.05'), encoding="utf-8")
+    assert any("without a later scenario_fixed_on" in m for level, m in settings_findings(repo) if level == "ERROR")
+
+
+@pytest.mark.parametrize("old, new", [
+    ('scenarios:\n  "Up"', 'backtest:\n  start: 2020-01-01\nscenarios:\n  "Up"'),  # the backtest start moves every scale
+    ('  "Up": {"world equity (USD)": 0.1, "real yield (pp)": 0.5, "USD": 0.0, "commodities (USD)": 0.0}\n',
+     '  "Down": {"world equity (USD)": -0.1, "real yield (pp)": 0.5, "USD": 0.0, "commodities (USD)": 0.0}\n'
+     '  "Up": {"world equity (USD)": 0.1, "real yield (pp)": 0.5, "USD": 0.0, "commodities (USD)": 0.0}\n'),
+])
+def test_what_decides_a_result_needs_a_later_date(repo, old, new):
+    commit_settings(repo, "0.7", "2026-12-16", "2026-12-16")
+    path = repo / "analysis.yaml"
+    text = path.read_text(encoding="utf-8")
+    assert old in text
+    path.write_text(text.replace(old, new), encoding="utf-8")
+    assert any("without a later scenario_fixed_on" in m for level, m in settings_findings(repo) if level == "ERROR")
+
+
+def test_the_order_of_the_scenarios_counts(repo):
+    two = SETTINGS.replace('scenarios:\n', 'scenarios:\n  "Flat": {"world equity (USD)": 0.2, "real yield (pp)": 1.0, '
+                                           '"USD": 0.0, "commodities (USD)": 0.0}\n')
+    (repo / "analysis.yaml").write_text(two.replace("LIMIT", "0.7").replace("FIXED", "2026-12-16"), encoding="utf-8")
+    git(repo, "add", "analysis.yaml")
+    git(repo, "commit", "-q", "-m", "settings", date="2026-12-16")
+    lines = (repo / "analysis.yaml").read_text(encoding="utf-8").splitlines(keepends=True)
+    lines[1], lines[2] = lines[2], lines[1]  # Up before Flat: a tie would rank differently
+    (repo / "analysis.yaml").write_text("".join(lines), encoding="utf-8")
+    assert any("without a later scenario_fixed_on" in m for level, m in settings_findings(repo) if level == "ERROR")
+
+
+def test_settings_outside_git_are_reported_not_refused(tmp_path):
+    commit_settings(tmp_path, "0.7", "2026-12-16", None)
+    found = settings_findings(tmp_path)
+    assert [level for level, _ in found] == ["INFO"] and "cannot be read" in found[0][1]
+
+
+def test_the_context_follows_the_fixed_date():
+    d = hand_data()
+    fit = sc.scenario_tables(d, SHOCKS, 0.7, 2, dt.date(2027, 1, 1), dt.date(2027, 5, 10))["scenario_fit"]
+    assert set(fit[fit["context"]]["month_end"]) == {me("2027-04-30")}  # before the month-end of 10 May
+    assert (fit["fixed_on"] == me("2027-05-10")).all()

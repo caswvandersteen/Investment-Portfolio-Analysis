@@ -3,7 +3,7 @@
 import streamlit as st
 
 from portfolio_analysis.cockpit import ui
-from portfolio_analysis.cockpit.pages import balance, checks, layer, live, model, overview
+from portfolio_analysis.cockpit.pages import balance, checks, layer, live, model, monitor, overview
 
 st.set_page_config(page_title="Portfolio cockpit (private)", layout="wide")
 project = ui.project()
@@ -20,6 +20,10 @@ def live_page():
 
 def checks_page():
     checks.render(project)
+
+
+def monitor_page():
+    monitor.render(project)
 
 
 def model_page():
@@ -39,6 +43,7 @@ st.navigation({
         st.Page(overview_page, title="Overview", url_path="overview", default=True),
         st.Page(live_page, title="Live record", url_path="live"),
         st.Page(checks_page, title="Data and checks", url_path="checks"),
+        st.Page(monitor_page, title="Thesis monitor", url_path="monitor"),
     ],
     "Analysis": [
         st.Page(model_page, title="Model analysis (backtest)", url_path="model"),

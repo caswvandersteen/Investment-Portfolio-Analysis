@@ -23,8 +23,11 @@ REFERENCE_DIR = ROOT / "data" / "reference"
 
 @pytest.fixture
 def config_copy(tmp_path):
-    """A copy of config/ and data/reference/ that a test may change."""
-    shutil.copytree(CONFIG_DIR, tmp_path / "config")
+    """A copy of config/ and data/reference/ that a test may change.
+
+    Without theses.yaml: outside the Git repository its history cannot be read, which `portfolio check` rightly
+    reports; the theses are tested in test_monitor.py, in a repository of their own."""
+    shutil.copytree(CONFIG_DIR, tmp_path / "config", ignore=shutil.ignore_patterns("theses.yaml"))
     shutil.copytree(REFERENCE_DIR, tmp_path / "reference")
     return tmp_path
 
@@ -318,6 +321,29 @@ def test_missing_driver(config_copy):
 def test_world_with_missing_factor(config_copy):
     edit(config_copy / "config" / "analysis.yaml", '"commodities (USD)": 0.25}', '"oil": 0.25}')
     assert_reported(config_copy, "scenarios.Repression and inflation: factors must be exactly")
+
+
+@pytest.mark.parametrize("old, new, text", [
+    ("scenario_fit_limit: 0.7", "scenario_fit_limit: 1.2", "monitor.scenario_fit_limit: must be above 0 and below 1"),
+    ("scenario_min_months: 24", "scenario_min_months: 1", "monitor.scenario_min_months: must be at least 2"),
+])
+def test_monitor_settings_out_of_range(config_copy, old, new, text):
+    edit(config_copy / "config" / "analysis.yaml", old, new)
+    assert_reported(config_copy, text)
+
+
+def test_world_without_direction(config_copy):
+    # all moves 0: no direction, so a cosine with it is not a number (it would otherwise be ranked first)
+    edit(config_copy / "config" / "analysis.yaml",
+         '"Productivity boom": {"world equity (USD)": 0.25, "real yield (pp)": 0.5, "USD": 0.05, "commodities (USD)": 0.0}',
+         '"Productivity boom": {"world equity (USD)": 0.0, "real yield (pp)": 0.0, "USD": 0.0, "commodities (USD)": 0.0}')
+    assert_reported(config_copy, "scenarios.Productivity boom: all moves are 0")
+
+
+def test_monitor_setting_missing(config_copy):
+    # no silent default: the limit of the scenario comparison must be written down
+    edit(config_copy / "config" / "analysis.yaml", "  scenario_fit_limit: 0.7", "")
+    assert_reported(config_copy, "scenario_fit_limit")
 
 
 @pytest.mark.parametrize("dates", ["2020-01-01,", ",2020-01-01", "2020-01-01,01-02-2020"])

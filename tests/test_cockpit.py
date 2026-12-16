@@ -593,3 +593,114 @@ def test_layer_with_rows_missing_in_a_table_says_so(project):
     pd.read_parquet(p.model_dir / "layer_scenarios.parquet").iloc[0:0].to_parquet(p.model_dir / "layer_scenarios.parquet")
     at = page("layer", p.root)
     assert not at.exception and any("misses its rows in ['layer_scenarios']" in e.value for e in at.error)
+
+
+# ---------------------------------------------------------------------------- the thesis monitor (D46, M2)
+
+MONITOR_RUN = "20261216-090000"
+CRITERIA = ("          - {signal: block_b_vs_a, window: since, below: -0.05, for_months: 2}\n"
+            "          - {signal: us_real_yield, window: 3m, above: 5.0, for_months: 1}")
+
+
+def write_monitor(root: Path, tmp_path: Path) -> dict:
+    """data/processed/monitor/ of one `portfolio run`, made by the monitor itself on the hand-made month-ends of
+    test_monitor: thesis `t` starts on 31 December 2026 and its first criterion triggers on 31 March 2027."""
+    from portfolio_analysis.monitor import evaluate as ev
+    from portfolio_analysis.monitor import scenarios as sc
+    from portfolio_analysis.monitor import signals as sg
+    from test_monitor import SHOCKS, hand_data, recorded_on, theses_with
+    d = hand_data()
+    d.weekly["backtest"] = d.weekly["versions"]
+    theses = theses_with(tmp_path, CRITERIA)
+    tables = {"signals": sg.signal_table(d), **ev.evaluate(theses, recorded_on(theses, dt.date(2026, 12, 20)), d),
+              **sc.scenario_tables(d, SHOCKS, 0.7, 2, dt.date(2027, 1, 1), dt.date(2026, 12, 16))}
+    folder = root / "data" / "processed" / "monitor"
+    folder.mkdir(parents=True, exist_ok=True)
+    (root / "config" / "theses.yaml").write_bytes((tmp_path / "theses.yaml").read_bytes())
+    outputs = {}
+    for name, frame in tables.items():
+        frame.to_parquet(folder / f"{name}.parquet", index=False)
+        outputs[f"data/processed/monitor/{name}.parquet"] = sha(folder / f"{name}.parquet")
+    (folder / "run.json").write_text(json.dumps({"run": f"output/runs/{MONITOR_RUN}",
+                                                 "raw_folder": "data/processed/raw/20261130-2330"}), encoding="utf-8")
+    outputs["data/processed/monitor/run.json"] = sha(folder / "run.json")
+    write_manifest(root, MONITOR_RUN, "portfolio run", outputs,
+                   inputs={name: sha(root / name) for name in data.MONITOR_INPUTS})
+    return tables
+
+
+def test_read_monitor_with_its_run(project, tmp_path):
+    p, _ = project
+    tables = write_monitor(p.root, tmp_path)
+    m = data.read_monitor(p, data.read_runs(p)[0])
+    from portfolio_analysis.monitor.stage import MONITOR_TABLES
+    assert set(m.tables) == set(MONITOR_TABLES) == set(tables)
+    assert m.run.name == MONITOR_RUN and m.download == "20261130-2330" and m.notices == []
+    assert m.review_due() == ["t"]
+
+
+def test_read_monitor_says_what_is_missing_or_changed(project, tmp_path):
+    p, _ = project
+    with pytest.raises(data.OutputError, match="no thesis monitor"):
+        data.read_monitor(p, [])
+    write_monitor(p.root, tmp_path)
+    path = p.config_dir / "theses.yaml"
+    path.write_text(path.read_text(encoding="utf-8") + "\n# a new line\n", encoding="utf-8")
+    m = data.read_monitor(p, data.read_runs(p)[0])
+    assert [n.level for n in m.notices] == ["warning"] and "config/theses.yaml changed since run" in m.notices[0].text
+    fit = pd.read_parquet(p.monitor_dir / "scenario_fit.parquet")
+    fit.drop(columns="fixed_on").to_parquet(p.monitor_dir / "scenario_fit.parquet")  # written before the date existed
+    with pytest.raises(data.OutputError, match=r"lacks \['fixed_on'\]: it was written by an older version"):
+        data.read_monitor(p, [])
+    (p.monitor_dir / "scenario_fit.parquet").unlink()
+    with pytest.raises(data.OutputError, match=r"misses \['scenario_fit'\]"):
+        data.read_monitor(p, [])
+
+
+def test_monitor_figures_draw_what_they_are_given(project, tmp_path):
+    p, _ = project
+    tables = write_monitor(p.root, tmp_path)
+    ev = tables["evaluations"]
+    evaluated = ev[ev["criterion"] == 1].set_index("month_end")["value"]
+    context = pd.Series([0.1, 0.2], index=pd.to_datetime(["2026-10-31", "2026-11-30"]))
+    fig = charts.criterion_history(context, evaluated, -0.05, pd.Timestamp("2026-12-31"), "t", ".0%")
+    assert charts.record_of(fig) == charts.MONITOR
+    assert list(fig.data[0].y) == [0.1, 0.2] and list(fig.data[1].y) == list(evaluated)
+    assert any(s.y0 == -0.05 for s in fig.layout.shapes)  # the limit
+    fit = tables["scenario_fit"]
+    latest = fit[fit["month_end"] == fit["month_end"].max()].sort_values("rank")
+    bars = charts.scenario_cosines(latest, 0.7, "t")
+    assert list(bars.data[0].x) == list(latest["cosine"]) and charts.record_of(bars) == charts.MONITOR
+    history = charts.scenario_history(fit, ["Down", "Up"], 0.7, pd.Timestamp("2026-12-16"), "t")
+    assert [t.name for t in history.data] == ["Down", "Up"]
+    # the colour follows the scenario, not its rank
+    alone = charts.scenario_history(fit, ["Down", "Up"], 0.7, pd.Timestamp("2026-12-16"), "t").data[1].line.color
+    assert alone == history.data[1].line.color
+
+
+def test_monitor_page_shows_the_review_due_and_the_scenarios(project, tmp_path):
+    p, _ = project
+    write_monitor(p.root, tmp_path)
+    at = page("monitor", p.root)
+    assert not at.exception, at.exception
+    assert not at.error, [e.value for e in at.error]
+    assert any("t: criterion met: review due since 2027-03-31" in w.value for w in at.warning)
+    assert any("decision: kept" in c.value for c in at.code)  # how to record the review
+    # two criteria, and for 3 months the bars and the history; seven month-ends have no 12-month comparison
+    assert len(at.get("plotly_chart")) == 2 + 2
+    assert any("No scenario comparison over 12 months yet" in w.value for w in at.warning)
+    criteria = next(df.value for df in at.dataframe if "met in a row" in df.value.columns)
+    assert list(criteria["met in a row"]) == [5, 0] and list(criteria["triggers at"]) == [2, 1]
+    assert list(criteria["value"])[0] == "-14.2%"
+    assert any("over 3 months" in t.value for t in [*at.success, *at.info])
+    empty = page("monitor", tmp_path / "empty")
+    assert not empty.exception and any("no thesis monitor" in e.value for e in empty.error)
+
+
+def test_overview_says_when_a_review_is_due(project, tmp_path):
+    p, _ = project
+    at = page("overview", p.root, dt.date(2026, 12, 14))
+    assert any("no thesis monitor" in i.value for i in at.info)
+    write_monitor(p.root, tmp_path)
+    at = page("overview", p.root, dt.date(2026, 12, 14))
+    assert any("Review due for 1 thesis(es): t" in w.value for w in at.warning)

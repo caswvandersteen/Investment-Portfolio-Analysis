@@ -38,6 +38,8 @@ PIE_GONE = "pie no longer in the portfolio: review due"
 RETIRED = "retired"
 
 VERSION_COLUMNS = ["thesis", "scope", "subject", "version_from", "reason", "statement", "criteria", "recorded_on", "start"]
+CRITERION_COLUMNS = ["thesis", "version_from", "criterion", "description", "signal", "pie", "window", "direction", "limit",
+                     "for_months", "note"]
 EVALUATION_COLUMNS = ["thesis", "version_from", "criterion", "description", "signal", "pie", "window", "direction", "limit",
                       "for_months", "month_end", "value", "met", "streak", "triggered"]
 STATUS_COLUMNS = ["thesis", "scope", "subject", "version_from", "start", "status", "review_due_since", "met_now",
@@ -77,8 +79,9 @@ def pie_held(data: MonthlyData, pie: str, after: pd.Timestamp, end: pd.Timestamp
 
 
 def evaluate(theses: list[Thesis], rec: Recorded, data: MonthlyData) -> dict[str, pd.DataFrame]:
-    """Three tables: the versions with their start, every evaluated criterion at every month-end, the status per thesis."""
-    version_rows, evaluation_rows, status_rows = [], [], []
+    """Four tables: the versions with their start, their criteria, every evaluated criterion at every month-end, and the
+    status per thesis."""
+    version_rows, criterion_rows, evaluation_rows, status_rows = [], [], [], []
     last = data.month_ends[-1]
     for t in theses:
         recorded = [(v, rec.versions[(t.id, v.valid_from)]) for v in t.versions if (t.id, v.valid_from) in rec.versions]
@@ -92,6 +95,10 @@ def evaluate(theses: list[Thesis], rec: Recorded, data: MonthlyData) -> dict[str
                                  "reason": v.reason, "statement": v.statement,
                                  "criteria": "; ".join(c.describe() for c in v.wrong_if),
                                  "recorded_on": on, "start": start_of(v.valid_from, on).date() if on else None})
+            criterion_rows += [{"thesis": t.id, "version_from": v.valid_from, "criterion": k, "description": c.describe(),
+                                "signal": c.signal, "pie": c.pie or "", "window": c.window, "direction": c.direction,
+                                "limit": c.limit, "for_months": c.for_months, "note": c.note or ""}
+                               for k, c in enumerate(v.wrong_if, start=1)]
         reviews = sorted(d for d in (rec.review_date(t.id, r.date) for r in t.reviews) if d is not None)
         retired = rec.review_date(t.id, t.retired) if t.retired else None
 
@@ -164,9 +171,10 @@ def evaluate(theses: list[Thesis], rec: Recorded, data: MonthlyData) -> dict[str
                             "last_month_end": evaluated_last.date() if evaluated_last is not None else None})
 
     versions = pd.DataFrame(version_rows, columns=VERSION_COLUMNS)
+    criteria = pd.DataFrame(criterion_rows, columns=CRITERION_COLUMNS)
     evaluations = pd.DataFrame(evaluation_rows, columns=EVALUATION_COLUMNS)
     status = pd.DataFrame(status_rows, columns=STATUS_COLUMNS)
-    for frame, columns in [(versions, ["version_from", "recorded_on", "start"]),
+    for frame, columns in [(versions, ["version_from", "recorded_on", "start"]), (criteria, ["version_from"]),
                            (evaluations, ["version_from", "month_end"]),
                            (status, ["version_from", "start", "review_due_since", "last_review", "last_month_end"])]:
         for column in columns:
@@ -176,4 +184,5 @@ def evaluate(theses: list[Thesis], rec: Recorded, data: MonthlyData) -> dict[str
     status = status.astype({"unrecorded_versions": "int64"})
     for column in ["met_now", "evaluable", "criteria"]:
         status[column] = status[column].astype("Int64")
-    return {"theses": versions, "evaluations": evaluations, "status": status}
+    criteria = criteria.astype({"criterion": "int64", "limit": "float64", "for_months": "int64"})
+    return {"theses": versions, "criteria": criteria, "evaluations": evaluations, "status": status}
