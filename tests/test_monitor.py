@@ -296,6 +296,11 @@ def test_portfolio_check_reports_the_theses(tmp_path):
     shutil.copytree(ROOT / "config", project / "config")
     git(project, "init", "-q")
     commit_dir = project / "config"
+    # the scenario settings stay uncommitted here; dated after any day the test runs, they are accepted (settings.py)
+    analysis = commit_dir / "analysis.yaml"
+    text = analysis.read_text(encoding="utf-8")
+    assert text.count("scenario_fixed_on: 2026-12-16") == 1
+    analysis.write_text(text.replace("scenario_fixed_on: 2026-12-16", "scenario_fixed_on: 2099-12-31"), encoding="utf-8")
     write(commit_dir, THESIS)
     result = run_checks(commit_dir, REFERENCE_DIR)
     assert not result.errors
