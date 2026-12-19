@@ -18,6 +18,7 @@ CURRENT, WHAT_IF, DIFFERENCE = "current", "what-if", "difference"
 PORTFOLIO = SERIES["monthly"]
 PERFORMANCE = ["ann_return", "ann_vol", "max_drawdown", "sharpe", "tracking_error"]  # D47, point 3
 FULL_PERIOD = "full period"
+COVERAGE, BENCHMARK = "coverage at start", "Main benchmark"  # the two rows of risk_stress that are no result of the version
 T_METHOD = re.compile(r"^Monte Carlo \(t, nu=[^)]*\)$")  # nu follows from the returns, so it differs between the two
 
 
@@ -97,6 +98,22 @@ def growth(current: dict[str, pd.DataFrame], what_if: dict[str, pd.DataFrame]) -
         frames.append(pd.DataFrame({"date": r.index, "version": side, "growth": g.to_numpy(),
                                     "drawdown": (g / g.cummax() - 1).to_numpy()}))
     return pd.concat(frames, ignore_index=True)
+
+
+def stress_parts(stress: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """The stress comparison in three parts (decided by Cas with the plan of L2, choice 2a).
+
+    Two rows of risk_stress are not a return of the version: "coverage at start", the share of the target weight
+    whose positions had a return at the start of the window (a lower coverage means the result rests on a smaller
+    part of the portfolio), and the main benchmark, the same for both versions. Returned: the windows of the
+    portfolio, blocks and pies side by side; the coverage side by side; the main benchmark once (window, result).
+    """
+    coverage, benchmark = stress["series"] == COVERAGE, stress["series"] == BENCHMARK
+    assert coverage.any() and benchmark.any(), f"the stress windows have no row {COVERAGE!r} or {BENCHMARK!r}"
+    bench = stress[benchmark]
+    assert (bench[CURRENT].to_numpy() == bench[WHAT_IF].to_numpy()).all(), "the main benchmark differs between the versions"
+    return (stress[~coverage & ~benchmark].reset_index(drop=True), stress[coverage].reset_index(drop=True),
+            bench[["window", CURRENT]].rename(columns={CURRENT: "result"}).reset_index(drop=True))
 
 
 def own_scenario_side_by_side(shocks: dict[str, float], current: dict[str, pd.DataFrame], current_blocks: dict[str, list[str]],

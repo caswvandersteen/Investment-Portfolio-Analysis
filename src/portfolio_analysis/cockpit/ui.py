@@ -48,5 +48,9 @@ def table(frame: pd.DataFrame, percent: list[str] = (), euro: list[str] = (), **
                  hide_index=kwargs.pop("hide_index", True), **kwargs)
 
 
-def figure(fig) -> None:
-    st.plotly_chart(fig, width="stretch")
+NO_DOWNLOAD = {"modeBarButtonsToRemove": ["toImage"]}  # Plotly's "download plot as png" button
+
+
+def figure(fig, download: bool = True) -> None:
+    """A Plotly figure; `download=False` removes Plotly's image download (the what-if lab, D47 point 5)."""
+    st.plotly_chart(fig, width="stretch", config=None if download else NO_DOWNLOAD)

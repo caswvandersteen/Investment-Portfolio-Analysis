@@ -14,6 +14,8 @@ its warnings (block A outside its range, a position below the minimum weight)
 are shown and the calculation runs, so the cost of a rule can be seen.
 """
 
+import math
+import numbers
 from dataclasses import dataclass, replace
 
 from ..check import Collector, Finding, _check_version
@@ -33,6 +35,22 @@ def percent(units: int) -> str:
     """Hundredths of a percent as text: 2700 -> '27.00%'."""
     sign = "-" if units < 0 else ""
     return f"{sign}{abs(units) // 100}.{abs(units) % 100:02d}%"
+
+
+def from_percent(value, where: str) -> int:
+    """A weight typed in percent with at most two decimals as hundredths of a percent (27.5 -> 2750).
+
+    A value with more decimals is an error, never rounded; the range is checked by `to_version`. The result is a
+    Python int, which `to_version` asks for (a numpy number is converted here). The tolerance of a millionth of a
+    hundredth only absorbs the binary representation of a typed decimal (0.1 + 0.2 is 0.30000000000000004).
+    """
+    if isinstance(value, bool) or not isinstance(value, numbers.Real) or not math.isfinite(value):
+        raise ValueError(f"{where}: {value!r} is not a weight in percent")
+    hundredths = float(value) * 100
+    units = round(hundredths)
+    if abs(hundredths - units) > 1e-6:
+        raise ValueError(f"{where}: {float(value)!r}% has more than two decimals; a weight is a whole hundredth of a percent")
+    return int(units)
 
 
 def _units(weight: float, where: str) -> int:

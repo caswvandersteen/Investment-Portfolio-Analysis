@@ -8,6 +8,7 @@ run.json files and the reference files.
 import datetime as dt
 import hashlib
 import json
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -255,14 +256,22 @@ def test_cockpit_command_passes_the_project_and_refuses_a_folder_without_config(
     assert cli.main(["cockpit", "--project-dir", str(tmp_path / "nowhere")]) == 1
 
 
+WRITES = ("to_parquet", "to_excel", "to_csv", "write_text", "write_bytes", "mkdir", "unlink", "open(", "shutil",
+          "os.remove", "os.replace", "os.rename", "rmdir", "touch(", "json.dump(", "ExcelWriter", "persist", "subprocess")
+WHATIF = ROOT / "src" / "portfolio_analysis" / "whatif"
+
+
 def test_the_cockpit_never_writes():
-    """The cockpit only reads (D42): no file writes anywhere in its code."""
-    for path in COCKPIT.rglob("*.py"):
+    """The cockpit only reads (D42), and the what-if lab it calls keeps its calculation in memory (D47, point 5)."""
+    for path in [*COCKPIT.rglob("*.py"), *WHATIF.rglob("*.py")]:
         text = path.read_text(encoding="utf-8")
-        for call in ("to_parquet", "to_excel", "to_csv", "write_text", "write_bytes", "mkdir", "unlink", "open(", "shutil",
-                     "os.remove", "os.replace", "os.rename", "rmdir", "touch(", "json.dump(", "ExcelWriter", "persist",
-                     "subprocess"):
+        for call in WRITES:
+            if path == WHATIF / "basis.py" and call == "subprocess":
+                continue  # Git, to compare the code with the run's commit: only commands that read (checked below)
             assert call not in text, f"{path.name} uses {call}"
+    commands = re.findall(r'subprocess\.run\(\["git", "([a-z-]+)"', (WHATIF / "basis.py").read_text(encoding="utf-8"))
+    assert sorted(commands) == ["diff", "ls-files"]
+    assert (WHATIF / "basis.py").read_text(encoding="utf-8").count("subprocess.run(") == 2
 
 
 # ---------------------------------------------------------------------------- the pages

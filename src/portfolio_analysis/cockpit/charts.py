@@ -106,6 +106,9 @@ def position_deviation(weights: pd.DataFrame, pie: str, column: str = "deviation
 # whatever else is selected.
 SERIES_STYLES = {"Portfolio (monthly rebalanced)": (MODEL, "solid"), "Portfolio (buy-and-hold)": (MODEL, "dot"),
                  "Main benchmark (monthly)": (BENCHMARK, "solid"), "MSCI World (IWDA)": (NEUTRAL, "solid")}
+# The what-if lab (D47): the current version as the model portfolio above, the what-if in a colour of its own, dashed
+WHAT_IF_STYLES = {"current": (MODEL, "solid"), "what-if": ("#6a4ce2", "dash")}  # the names of whatif.compare
+SERIES_STYLES.update(WHAT_IF_STYLES)
 MORE_COLOURS = ["#257de0", "#f2a600", "#ee7fac", "#6a4ce2", "#ec4647"]
 
 
@@ -153,6 +156,17 @@ def drawdown(returns: pd.DataFrame, series: list[str], shown: list[str] | None =
 def rolling(frame: pd.DataFrame, series: list[str], title: str, y_format: str = ".2f") -> go.Figure:
     """A rolling measure over time (risk_rolling or layer_rolling: date, series, value); one unit per figure."""
     return _lines(frame, series, "value", title, y_format)
+
+
+def what_if_growth(frame: pd.DataFrame) -> go.Figure:
+    """Growth of 1 euro of the current version and the what-if (whatif.compare.growth: date, version, growth, drawdown)."""
+    return _lines(frame, list(WHAT_IF_STYLES), "growth", "What-if (backtest): growth of one euro, with hindsight", ".2f",
+                  value_column="version")
+
+
+def what_if_drawdown(frame: pd.DataFrame) -> go.Figure:
+    return _lines(frame, list(WHAT_IF_STYLES), "drawdown", "What-if (backtest): drawdown from the previous peak", ".0%",
+                  value_column="version")
 
 
 def scenario_bars(labels: list[str], values: list[float], title: str) -> go.Figure:

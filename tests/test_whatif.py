@@ -24,8 +24,8 @@ from portfolio_analysis.pipeline import _package_version
 from portfolio_analysis.whatif.basis import CODE_PACKAGES, CURRENT_TABLES, MARKET_FILES, BasisError, load_basis
 from portfolio_analysis.whatif.calculate import FACTORS, calculate, own_scenario
 from portfolio_analysis.whatif.compare import (CURRENT, DIFFERENCE, WHAT_IF, comparison, growth, own_scenario_side_by_side,
-                                               side_by_side)
-from portfolio_analysis.whatif.proposal import GRID, Proposal, current_proposal, percent, to_version
+                                               side_by_side, stress_parts)
+from portfolio_analysis.whatif.proposal import GRID, Proposal, current_proposal, from_percent, percent, to_version
 from test_market import BASELINE, baseline_reference, cfg  # noqa: F401  (fixtures)
 from test_model import md, model, risk  # noqa: F401  (fixtures: the model and risk stages on the frozen baseline)
 
@@ -115,6 +115,25 @@ def test_a_weight_must_be_whole_hundredths_of_a_percent_from_0_to_100(config, un
     assert what_if is None and len(errors(findings)) == 1 and "whole number of hundredths" in errors(findings)[0]
 
 
+@pytest.mark.parametrize("typed, units", [(27.5, 2750), (0, 0), (100.0, 10_000), (6.33, 633), (0.01, 1), (np.float64(7.0), 700),
+                                          (np.int64(7), 700), (-1.0, -100), (100.5, 10_050)])
+def test_a_typed_percentage_becomes_hundredths_of_a_percent(typed, units):
+    result = from_percent(typed, "Kwaliteit")
+    assert result == units and type(result) is int  # the range is checked by to_version, as for every weight
+
+
+@pytest.mark.parametrize("typed", [27.005, 6.333, 0.001, 27.0000001])
+def test_a_typed_percentage_with_more_than_two_decimals_is_refused_never_rounded(typed):
+    with pytest.raises(ValueError, match="Kwaliteit: .* has more than two decimals"):
+        from_percent(typed, "Kwaliteit")
+
+
+@pytest.mark.parametrize("typed", [None, float("nan"), float("inf"), True, "27.5"])
+def test_a_typed_value_that_is_not_a_number_is_refused(typed):
+    with pytest.raises(ValueError, match="is not a weight in percent"):
+        from_percent(typed, "Kwaliteit")
+
+
 def test_a_rule_gives_a_warning_and_the_calculation_still_runs(config):
     # block A at 60%: outside 45-55% (portfolio.yaml rules), a warning, not an error (D47, point 2)
     v = config.portfolio.latest
@@ -184,6 +203,30 @@ def test_side_by_side_subtracts_and_keeps_a_row_of_one_side():
     y = out[out["pie"] == "Y"].set_index("measure")
     assert y.loc["a", DIFFERENCE] == 0.25 - 0.20 and y.loc["b", DIFFERENCE] == 0.0
     assert out[out["pie"] != "Y"][DIFFERENCE].isna().all()  # a pie on one side only has no difference
+
+
+def test_the_stress_windows_keep_the_coverage_and_the_benchmark_apart():
+    def table(portfolio, coverage):
+        return pd.DataFrame({"series": ["Portfolio", "Main benchmark", "P1", "coverage at start"],
+                             "Covid": [portfolio, -0.29, -0.30, coverage], "2022": [-0.07, 0.02, 0.05, 0.93]})
+    stress = side_by_side(*[comparison_part(t) for t in (table(-0.35, 0.91), table(-0.30, 0.80))], ["window", "series"],
+                          ["result"])
+    windows, coverage, benchmark = stress_parts(stress)
+    assert set(windows["series"]) == {"Portfolio", "P1"} and len(windows) == 4
+    assert coverage.set_index("window").loc["Covid", DIFFERENCE] == pytest.approx(-0.11)
+    assert list(benchmark.columns) == ["window", "result"] and list(benchmark["result"]) == [-0.29, 0.02]
+
+    other = table(-0.30, 0.80)
+    other.loc[1, "Covid"] = -0.28
+    with pytest.raises(AssertionError, match="main benchmark differs"):
+        stress_parts(side_by_side(comparison_part(table(-0.35, 0.91)), comparison_part(other), ["window", "series"], ["result"]))
+    with pytest.raises(AssertionError, match="no row"):
+        stress_parts(stress[stress["series"] != "coverage at start"])
+
+
+def comparison_part(table: pd.DataFrame) -> pd.DataFrame:
+    """A table of risk_stress as rows of (window, series), as `comparison` gives them to side_by_side."""
+    return table.melt(id_vars=["series"], var_name="window", value_name="result")
 
 
 def hand_tables():
