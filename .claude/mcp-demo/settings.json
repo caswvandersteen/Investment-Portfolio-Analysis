@@ -1,0 +1,77 @@
+{
+  "disableClaudeAiConnectors": true,
+  "permissions": {
+    "defaultMode": "dontAsk",
+    "allow": [
+      "mcp__finance-toolkit__*",
+      "Read(./config/theses.yaml)",
+      "Read(./prompts/mcp_ai_boom.md)",
+      "Write(./output/mcp/*/draft.md)",
+      "Edit(./output/mcp/*/draft.md)"
+    ],
+    "deny": [
+      "Bash",
+      "PowerShell",
+      "WebFetch",
+      "WebSearch",
+      "Agent",
+      "NotebookEdit",
+      "Read(./data/**)",
+      "Read(./output/live/**)",
+      "Read(./output/balance/**)",
+      "Read(./output/runs/**)",
+      "Read(./.env)",
+      "Write(./output/mcp/*/session.json)",
+      "Edit(./output/mcp/*/session.json)",
+      "Write(./output/mcp/*/tool_log.jsonl)",
+      "Edit(./output/mcp/*/tool_log.jsonl)",
+      "Write(./output/mcp/*/check.json)",
+      "Edit(./output/mcp/*/check.json)",
+      "Write(./output/mcp/*/spot_check.csv)",
+      "Edit(./output/mcp/*/spot_check.csv)",
+      "Write(./output/mcp/*/draft_clean.md)",
+      "Edit(./output/mcp/*/draft_clean.md)",
+      "Write(./config/**)",
+      "Edit(./config/**)",
+      "Write(./src/**)",
+      "Edit(./src/**)",
+      "Write(./portfolio_analysis/**)",
+      "Edit(./portfolio_analysis/**)",
+      "Write(./.claude/**)",
+      "Edit(./.claude/**)",
+      "Write(./.venv/**)",
+      "Edit(./.venv/**)",
+      "Write(./prompts/**)",
+      "Edit(./prompts/**)",
+      "Write(./tests/**)",
+      "Edit(./tests/**)",
+      "Write(./docs/**)",
+      "Edit(./docs/**)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR/.venv/Scripts/python.exe\" -I -m portfolio_analysis.ai.capture session-start",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "mcp__finance-toolkit__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR/.venv/Scripts/python.exe\" -I -m portfolio_analysis.ai.capture post-tool",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}
