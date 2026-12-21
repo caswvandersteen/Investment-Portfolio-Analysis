@@ -330,6 +330,28 @@ def test_the_ignored_note_names_every_argument_before_it(project):
     assert any("the server ignored growth" in m for m in errors(check(project)))
 
 
+def test_growth_of_one_statement_line_is_tagged_with_the_indicator_asked_for(project):
+    # the form of the first real run (21 December 2026, values made up here): with show_columns of one line the
+    # server leaves out the line's name, so the output has a ticker and periods only
+    answer = {"columns": ["ticker", "2024", "2025"], "rows": [["AVGO", 0.4321, 0.2345]], "_sources": ["FinancialModelingPrep"]}
+    log_call(_event("market_data", {"tickers": "AVGO,VRT", "indicator": "get_income_statement", "growth": True,
+                                    "show_columns": "Revenue"}, [{"type": "text", "text": json.dumps(answer)}], 4))
+    write_draft(project, GOOD + "Broadcom's revenue grew 43.21% [[AVGO|get_income_statement+growth|2024]].\n")
+    assert errors(check(project)) == []
+    write_draft(project, GOOD + "Broadcom's revenue grew 43.21% [[AVGO|Revenue+growth|2024]].\n")
+    assert any("no value in the tool output for AVGO, Revenue+growth" in m for m in errors(check(project)))
+    prompt = (ROOT / "prompts/mcp_ai_boom.md").read_text(encoding="utf-8")
+    assert "[[NVDA|get_income_statement+growth|2025]]" in prompt and "Revenue+growth" not in prompt
+
+
+def test_a_tag_on_the_next_line_is_an_error_so_the_prompt_asks_for_one_line_per_bullet(project):
+    # the first real run wrapped bullets at about 80 characters; the check reads line by line and stays so
+    write_draft(project, GOOD + "- Margins were 72.7%\n  [[NVDA|get_gross_margin|2024]] in that year.\n")
+    messages = errors(check(project))
+    assert any("has no source tag" in m for m in messages) and any("follows no number" in m for m in messages)
+    assert "Write each paragraph and each bullet on one line" in (ROOT / "prompts/mcp_ai_boom.md").read_text(encoding="utf-8")
+
+
 def test_numbers_of_an_argument_the_server_ignored_are_refused(project):
     answer = {"get_gross_margin": {"columns": ["ticker", "2025"], "rows": [["AVGO", 0.7651]]},
               "_notes": ["`growth` is not a parameter of `profitability` and was ignored."]}

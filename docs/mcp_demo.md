@@ -102,12 +102,15 @@ turn off the claude.ai connectors. File rules in the settings are `Edit(...)`
 rules: Claude Code applies them to every tool that writes a file, and does not
 match `Write(...)` rules. In the session:
 
-1. Type `/mcp` first: the list shows `finance-toolkit` only, connected. If it
+1. The first time in a folder, Claude Code asks whether you trust it. Choose
+   "Yes, I trust this folder" (arrow up, Enter): the hooks that record the
+   tool output run only in a trusted folder. "No, exit" ends the session.
+2. Type `/mcp` first: the list shows `finance-toolkit` only, connected. If it
    shows another server, leave the session and do not continue.
-2. Claude calls the Finance Toolkit tools without asking (the settings allow
+3. Claude calls the Finance Toolkit tools without asking (the settings allow
    them); anything else is refused. Do not change the permission mode during
    the session (Shift+Tab).
-3. Wait until Claude says the draft is ready, then leave the session (`/exit`).
+4. Wait until Claude says the draft is ready, then leave the session (`/exit`).
 
 Then check the draft:
 
