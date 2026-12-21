@@ -1,6 +1,6 @@
 # MCP demonstration: company metrics next to a thesis
 
-Decision D48 in `docs/tool_design.md`; assumptions A35 to A42 in
+Decision D48 in `docs/tool_design.md`; assumptions A35 to A44 in
 `docs/assumptions.md`.
 
 In a Claude Code session, Claude retrieves company metrics through the MCP
@@ -81,14 +81,26 @@ published before the date in `.claude/mcp-demo/servers.json`
 
 ## Each demonstration
 
-From the root of the worktree, with the virtual environment active:
+With the virtual environment of the worktree active, from any folder:
 
 ```
-claude --settings .claude/mcp-demo/settings.json --permission-mode dontAsk --strict-mcp-config --mcp-config .claude/mcp-demo/servers.json "Follow prompts/mcp_ai_boom.md."
+portfolio mcp-demo
+```
+
+The command checks the key, uv and Claude Code, prepares the pinned server,
+and starts Claude Code in the root of the worktree with the demonstration's
+settings. It builds the command line itself, because `--mcp-config` takes
+every word after it until the next option: a prompt written directly after
+it is read as a second configuration file. The session is started as:
+
+```
+claude --settings .claude/mcp-demo/settings.json --permission-mode dontAsk --mcp-config .claude/mcp-demo/servers.json --strict-mcp-config "Follow prompts/mcp_ai_boom.md."
 ```
 
 `--strict-mcp-config` loads only the Finance Toolkit server, and the settings
-turn off the claude.ai connectors. In the session:
+turn off the claude.ai connectors. File rules in the settings are `Edit(...)`
+rules: Claude Code applies them to every tool that writes a file, and does not
+match `Write(...)` rules. In the session:
 
 1. Type `/mcp` first: the list shows `finance-toolkit` only, connected. If it
    shows another server, leave the session and do not continue.

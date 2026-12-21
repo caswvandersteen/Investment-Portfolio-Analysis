@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 
 from portfolio_analysis import cli
-from portfolio_analysis.ai import capture
+from portfolio_analysis.ai import capture, demo
 from portfolio_analysis.ai import mcp_check as mc
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -496,7 +496,7 @@ def test_latest_run_compares_moments_not_texts(tmp_path):
 def test_the_command_checks_the_latest_run(project, capsys, monkeypatch):
     monkeypatch.chdir(project)
     write_draft(project, GOOD)
-    assert cli.main(["mcp-check", "--config-dir", str(CONFIG)]) == 0
+    assert cli.main(["mcp-check", "--mcp-dir", str(project / "output/mcp"), "--config-dir", str(CONFIG)]) == 0
     text = capsys.readouterr().out
     assert "13 numbers, 13 traced (8 to the tool output, 2 to the thesis, 3 years as periods)" in text
     assert "Spot check: 0 of 5" in text
@@ -504,6 +504,56 @@ def test_the_command_checks_the_latest_run(project, capsys, monkeypatch):
     assert cli.main(["mcp-check", str(run_folder(project)), "--config-dir", str(CONFIG)]) == 1
     assert "ERROR  draft.md:" in capsys.readouterr().out
     assert cli.main(["mcp-check", "--mcp-dir", str(project / "nothing")]) == 1
+
+
+def test_mcp_check_finds_the_repository_from_any_folder():
+    args = cli.build_parser().parse_args(["mcp-check"])
+    assert Path(args.mcp_dir) == ROOT / "output" / "mcp" and Path(args.config_dir) == ROOT / "config"
+
+
+# --- starting the demonstration session ---------------------------------------------------------------------------
+
+def test_the_session_command_ends_the_file_list_before_the_prompt():
+    command = demo.claude_command("claude")
+    assert command[-1] == "Follow prompts/mcp_ai_boom.md." and (ROOT / "prompts/mcp_ai_boom.md").is_file()
+    i = command.index("--mcp-config")
+    # --mcp-config takes every following word until the next option: its one file must be followed by an option
+    assert command[i + 1] == ".claude/mcp-demo/servers.json" and command[i + 2].startswith("--")
+    assert command[i + 2] == "--strict-mcp-config"  # takes no value, so the prompt after it is the prompt
+    assert command[command.index("--settings") + 1] == ".claude/mcp-demo/settings.json"
+    assert command[command.index("--permission-mode") + 1] == "dontAsk"
+    assert all((ROOT / p).is_file() for p in (command[i + 1], command[command.index("--settings") + 1]))
+
+
+def test_the_server_is_prepared_with_the_pinned_arguments():
+    args = demo.server_args(ROOT)
+    warm = demo.warm_command("uvx", args)
+    assert warm[:len(args)] == ["uvx", *args[:-1]] and "financetoolkit[mcp]==2.4.5" in warm
+    assert "financetoolkit-mcp" not in warm[1:]  # installs and imports the server, does not start it
+    with pytest.raises(demo.DemoError):
+        demo.warm_command("uvx", ["--from", "x", "something-else"])
+
+
+def test_preflight_names_everything_that_is_missing(tmp_path):
+    with pytest.raises(demo.DemoError) as exc:
+        demo.preflight(tmp_path, {}, which=lambda name: None)
+    text = str(exc.value)
+    for part in ("settings.json is missing", "servers.json is missing", "mcp_ai_boom.md is missing",
+                 capture.KEY_ENV, "claude is not on the PATH", "uvx is not on the PATH"):
+        assert part in text
+    assert demo.preflight(ROOT, {capture.KEY_ENV: "x" * 32}, which=lambda name: f"/bin/{name}") == ("/bin/claude", "/bin/uvx")
+
+
+def test_the_demo_command_starts_claude_in_the_repository(monkeypatch, capsys):
+    calls = []
+    monkeypatch.setattr("subprocess.call", lambda command, cwd: calls.append((command, cwd)) or 0)
+    monkeypatch.setattr(demo, "preflight", lambda root, env: ("claude", "uvx"))
+    assert cli.main(["mcp-demo"]) == 0
+    assert [cwd for _, cwd in calls] == [ROOT, ROOT]
+    assert calls[0][0][0] == "uvx" and calls[1][0] == demo.claude_command("claude")
+    monkeypatch.setattr("subprocess.call", lambda command, cwd: 1)
+    assert cli.main(["mcp-demo"]) == 1
+    assert "could not be installed" in capsys.readouterr().out
 
 
 # --- the configuration of the demonstration session --------------------------------------------------------------
@@ -526,12 +576,14 @@ def test_the_demo_session_cannot_forge_the_evidence_or_reach_private_data():
     deny, allow = set(permissions["deny"]), permissions["allow"]
     assert permissions["defaultMode"] == "dontAsk"  # what is not allowed is refused, without asking
     assert {"Bash", "PowerShell", "WebFetch", "WebSearch", "Agent"} <= deny
+    # Claude Code applies a file rule as Edit(path), for every tool that writes files; Write(path) is not matched
+    assert not [r for r in [*deny, *allow] if r.startswith("Write(")]
     for name in ("session.json", "tool_log.jsonl", "check.json", "spot_check.csv", "draft_clean.md"):
-        assert {f"Write(./output/mcp/*/{name})", f"Edit(./output/mcp/*/{name})"} <= deny
+        assert f"Edit(./output/mcp/*/{name})" in deny
     for folder in ("config", "src", "portfolio_analysis", ".claude", ".venv", "prompts"):
-        assert {f"Write(./{folder}/**)", f"Edit(./{folder}/**)"} <= deny
+        assert f"Edit(./{folder}/**)" in deny
     assert {"Read(./data/**)", "Read(./output/live/**)", "Read(./output/balance/**)"} <= deny
-    assert [a for a in allow if a.startswith(("Write", "Edit"))] == ["Write(./output/mcp/*/draft.md)", "Edit(./output/mcp/*/draft.md)"]
+    assert [a for a in allow if a.startswith("Edit")] == ["Edit(./output/mcp/*/draft.md)"]
     assert settings["disableClaudeAiConnectors"] is True
     post = settings["hooks"]["PostToolUse"]
     assert [p["matcher"] for p in post] == ["mcp__finance-toolkit__.*"]

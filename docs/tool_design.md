@@ -418,6 +418,11 @@ whole and carries a run.json naming the run. The tables of version 1.0 in
   table whose columns are named in `config/analysis.yaml` (sub-periods,
   scenarios, windows, factors) takes every other column as the kind on the
   allowlist, so a new column of another kind stops the build.
+- `portfolio mcp-demo`: starts the Claude Code session of the MCP
+  demonstration (D48) in the root of the repository, from any folder: it
+  checks the FMP key, uv and Claude Code, installs the pinned server once,
+  and builds the command line in a fixed, tested order (`--mcp-config` takes
+  every word up to the next option, so the prompt comes last).
 - `portfolio mcp-check [RUN]`: checks the draft note of the MCP demonstration
   (D48) in a run folder of `output/mcp/` (default: the session that started
   last). Every number must carry a source tag and match the tool output that
