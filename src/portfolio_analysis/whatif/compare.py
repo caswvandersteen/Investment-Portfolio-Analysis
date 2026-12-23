@@ -12,6 +12,7 @@ import re
 import pandas as pd
 
 from ..model.analysis import SERIES
+from ..model.performance import drawdown
 from .calculate import own_scenario
 
 CURRENT, WHAT_IF, DIFFERENCE = "current", "what-if", "difference"
@@ -96,7 +97,7 @@ def growth(current: dict[str, pd.DataFrame], what_if: dict[str, pd.DataFrame]) -
         r = tables["backtest_returns"][PORTFOLIO].dropna()
         g = (1 + r).cumprod()
         frames.append(pd.DataFrame({"date": r.index, "version": side, "growth": g.to_numpy(),
-                                    "drawdown": (g / g.cummax() - 1).to_numpy()}))
+                                    "drawdown": drawdown(r).to_numpy()}))
     return pd.concat(frames, ignore_index=True)
 
 

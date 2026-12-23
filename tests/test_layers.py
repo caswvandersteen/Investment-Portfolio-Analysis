@@ -189,7 +189,7 @@ def test_performance(cfg, analysis, layers, independent):
     wealth = np.cumprod(1 + daily.to_numpy())
     assert perf.loc["full period", "ann_return"] == pytest.approx(wealth[-1] ** (252 / len(daily)) - 1, abs=1e-12)
     assert perf.loc["full period", "ann_vol"] == pytest.approx(daily.std() * np.sqrt(252), abs=1e-12)
-    assert perf.loc["full period", "max_drawdown"] == pytest.approx((wealth / np.maximum.accumulate(wealth) - 1).min(), abs=1e-12)
+    assert perf.loc["full period", "max_drawdown"] == pytest.approx((wealth / np.maximum(np.maximum.accumulate(wealth), 1) - 1).min(), abs=1e-12)  # D50
     assert perf.loc["full period", "start"] == independent["first"].date(), "the layer starts on the portfolio's first day"
     excess = daily - independent["rf"].reindex(daily.index)
     assert perf.loc["full period", "sharpe"] == pytest.approx(excess.mean() * 252 / (daily.std() * np.sqrt(252)), abs=1e-12)
