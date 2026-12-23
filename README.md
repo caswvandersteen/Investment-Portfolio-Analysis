@@ -40,12 +40,13 @@ published.
 | `portfolio live --date YYYY-MM-DD` | The live measurement up to a month-end, from the broker export and the values recorded in the app; writes the monthly report to [`docs/live/`](docs/live/). Refuses to run on uncommitted changes. |
 | `portfolio pricelist --date YYYY-MM-DD` | Closing prices and ECB rates on a date, as a reference spreadsheet. |
 | `portfolio balance --date YYYY-MM-DD` | The balance sheet on a measurement date, with the physical gold: by asset class, currency (gold as XAU), inside or outside the financial system and jurisdiction. Written locally only, never published. |
+| `portfolio refcheck` | Checks every price, live and proxy symbol against the [Finance Database](https://github.com/JerBouma/FinanceDatabase): that it belongs to the instrument's ISIN (not for a proxy, another fund on purpose), and its currency and, for shares, its country. Sector and industry are not compared. Differences that were checked are recorded with their reason in `data/reference/reference_differences.csv`. Needs `pip install -e ".[reference]"`. |
 | `portfolio cockpit` | A private dashboard in the browser on the outputs of the other commands: the latest measurement, the live record with pie and position weights, runs and checks, the model analysis (backtest), the gold layer, the balance sheet, the thesis monitor and a what-if lab that calculates a changed portfolio in memory as a backtest. It runs on this computer only (localhost), reads and never writes, and names the run each number comes from. |
 | `portfolio site` | Builds the public site into `site/`, published by GitHub Pages: the live record, the backtest and gold as a market series, in percent, and the method. It receives an allowlist of tables with returns, weights and percentages, checks every number and text, and scans the written pages before anything is written. Runs on committed code only; `--draft` writes a private preview to `output/site_draft/`. |
 
 `--offline YYYYMMDD-HHMM` makes `data` and `run` use a stored raw download
 instead of the network, so a run can be repeated on exactly the same data.
-`data`, `run`, `live`, `pricelist` and `balance` write a run manifest to `output/runs/`
+`data`, `run`, `live`, `pricelist`, `balance` and `refcheck` write a run manifest to `output/runs/`
 with the git commit, a hash of each input file, the last date of each data
 source and the result of every check.
 
@@ -221,7 +222,7 @@ version 1.0 and therefore only pass on my own machine.
 1. Add or change rows in `config/instruments.csv` (edited in a text editor,
    never in Excel, which damages the file in a Dutch installation).
 2. Add a version to `config/portfolio.yaml` with `valid_from` and `reason`.
-3. Run `portfolio check --online` and fix what it reports.
+3. Run `portfolio check --online` and `portfolio refcheck`, and fix what they report.
 4. Commit the config files, before the analysis is run on them.
 5. Run `portfolio run`, then refresh the report in Power BI.
 

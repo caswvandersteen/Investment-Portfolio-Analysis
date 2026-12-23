@@ -1,0 +1,9 @@
+instrument_id,symbol,field,database_value,reason
+GRID,GRDU.L,listing,not found,"listing not in the Finance Database; the fund is in it by its ISIN on other listings, so this source cannot confirm that the listing belongs to the ISIN (accepted when D51 was built, 23 December 2026)"
+WQTM,WQTM.L,listing,not found,"listing not in the Finance Database; the fund is in it by its ISIN on other listings, so this source cannot confirm that the listing belongs to the ISIN (accepted when D51 was built, 23 December 2026)"
+WENS,WENS.L,listing,not found,"listing not in the Finance Database; the fund is in it by its ISIN on other listings, so this source cannot confirm that the listing belongs to the ISIN (accepted when D51 was built, 23 December 2026)"
+LIN,LIN,country,United Kingdom,"country in instruments.csv is the domicile: Linde plc is incorporated in Ireland (ISIN IE000S9YS762); the Finance Database gives the country of the headquarters, in the United Kingdom (accepted when D51 was built, 23 December 2026)"
+SILV,SILV.MI,listing,not found,"listing not in the Finance Database; the fund is in it by its ISIN on other listings, so this source cannot confirm that the listing belongs to the ISIN (accepted when D51 was built, 23 December 2026)"
+WREE,WREE.L,listing,not found,"listing not in the Finance Database; the fund is in it by its ISIN on other listings, so this source cannot confirm that the listing belongs to the ISIN (accepted when D51 was built, 23 December 2026)"
+EPIN,EPI.L,listing,not found,"listing not in the Finance Database; the fund is in it by its ISIN on other listings, so this source cannot confirm that the listing belongs to the ISIN (accepted when D51 was built, 23 December 2026)"
+NUCL,NUCL.L,listing,not found,"listing not in the Finance Database; the fund is in it by its ISIN on other listings, so this source cannot confirm that the listing belongs to the ISIN (accepted when D51 was built, 23 December 2026)"

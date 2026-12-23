@@ -10,6 +10,7 @@
     portfolio live --date ... --draft       the same on uncommitted changes; report only in output/live/
     portfolio pricelist --date YYYY-MM-DD   closing prices and ECB rates on a date (output/pricelist/<date>.xlsx)
     portfolio balance --date YYYY-MM-DD     local balance sheet with physical gold (output/balance/<date>/, private)
+    portfolio refcheck                      symbols, ISINs, currencies and countries against the Finance Database (D51)
     portfolio cockpit                       the private cockpit in the browser, on localhost only (reads outputs)
     portfolio site                          build the public site into site/ (percentages only; committed code only)
     portfolio site --draft                  the same on uncommitted changes, into output/site_draft/ (private)
@@ -451,6 +452,73 @@ def _date(value: str) -> dt.date:
         raise argparse.ArgumentTypeError(f"{value!r} is not a date in the form YYYY-MM-DD") from None
 
 
+def cmd_refcheck(args: argparse.Namespace) -> int:
+    from . import refcheck as rc
+
+    started = dt.datetime.now().astimezone()
+    config_dir, reference_dir = Path(args.config_dir), Path(args.reference_dir)
+    print("portfolio refcheck: the price, live and proxy symbols of instruments.csv against the Finance Database (D51)")
+    print()
+    result = run_checks(config_dir, reference_dir)
+    if result.errors:
+        _print_findings(result.findings)
+        print("Result: the configuration has errors (see `portfolio check`); nothing was checked.")
+        return 1
+    cfg = result.config
+    command = "portfolio refcheck"
+    accepted_path = reference_dir / rc.DIFFERENCES_FILE
+    inputs = [config_dir / "instruments.csv", config_dir / "analysis.yaml", accepted_path]
+    run_dir = pipeline.new_run_dir(Path(args.runs_dir), started)
+    findings, outputs, extra = [], {}, {}
+    try:
+        checked, skipped = rc.symbols(cfg.instruments, cfg.analysis["display"]["country_names"])
+        accepted = rc.read_accepted(accepted_path, set(cfg.instruments["instrument_id"]))
+        print("Loading the Finance Database (its whole equity and ETF files; nothing about the portfolio is sent) ...")
+        database, info = rc.load_database()
+        extra["financedatabase"] = info
+        differences, report = rc.compare(checked, database, accepted)
+    except rc.RefcheckError as exc:
+        findings.append(Finding("ERROR", "Finance Database check", str(exc)))
+        manifest = pipeline.write_manifest(run_dir, command, cfg, inputs, None, outputs, started, findings, extra)
+        _print_findings(findings)
+        print(f"Run manifest: {manifest}")
+        print("Result: 1 error. Nothing was checked.")
+        return 1
+    findings = [Finding("WARN", "Finance Database", message) for message in info["stale"]]
+    findings += [Finding(d.level, f"{d.instrument_id} {d.symbol}", d.message) for d in differences]
+    target = Path(args.output_dir) / f"{started:%Y%m%d-%H%M%S}.csv"
+    written = False
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        report.to_csv(target, index=False, encoding="utf-8")
+        outputs[pipeline._rel(target)] = raw.sha256(target)
+        written = True
+    except OSError as exc:
+        findings.append(Finding("ERROR", "Writing the report", str(exc)))
+    manifest = pipeline.write_manifest(run_dir, command, cfg, inputs, None, outputs, started, findings, extra)
+
+    _print_findings(findings)
+    n_err, warn_text = _counts(findings)
+    n_accepted = sum(f.level == "INFO" for f in findings)
+    checked_at = ", ".join(f"{f['file']} {f['checked']}" for f in info["files"]) or "unknown"
+    print(f"{len(report)} symbols checked against financedatabase {info['version']} (data last checked on GitHub: {checked_at}): {int((report['result'] == 'ok').sum())} without a difference, "
+          f"{n_accepted} accepted difference{'s' if n_accepted != 1 else ''}."
+          + (f" Left out (no ISIN): {', '.join(skipped)}." if skipped else ""))
+    print(f"Report: {target}" if written else "Report: not written (see the error above)")
+    print(f"Run manifest: {manifest}")
+    if not written:
+        print(f"Result: {n_err} error{'s' if n_err != 1 else ''}, {warn_text}. The report could not be written; "
+              "if Excel has a report open, close it and run again.")
+        return 1
+    if n_err:
+        print(f"Result: {n_err} error{'s' if n_err != 1 else ''}, {warn_text}. Check the symbol against a third source; "
+              f"fix instruments.csv, or record the difference with its reason in {accepted_path}.")
+        return 1
+    print(f"Result: OK, {warn_text}." + (f" Look at each warning: fix instruments.csv, or record it with its reason in {accepted_path}."
+                                          if "0 warnings" != warn_text else ""))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="portfolio", description="Thesis-driven portfolio: configuration, data and analysis.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -512,6 +580,14 @@ def build_parser() -> argparse.ArgumentParser:
     balance.add_argument("--output-dir", default="output/balance", help="folder for the balance sheet (default: output/balance)")
     balance.add_argument("--runs-dir", default="output/runs", help="folder for run manifests (default: output/runs)")
     balance.set_defaults(func=cmd_balance)
+
+    refcheck = commands.add_parser("refcheck", help="check symbols, ISINs, currencies and countries against the Finance Database (D51)")
+    refcheck.add_argument("--config-dir", default="config", help="folder with the config files (default: config)")
+    refcheck.add_argument("--reference-dir", default="data/reference",
+                          help="folder with reference_differences.csv and the files `portfolio check` reads (default: data/reference)")
+    refcheck.add_argument("--output-dir", default="output/refcheck", help="folder for the report (default: output/refcheck)")
+    refcheck.add_argument("--runs-dir", default="output/runs", help="folder for run manifests (default: output/runs)")
+    refcheck.set_defaults(func=cmd_refcheck)
 
     cockpit = commands.add_parser("cockpit", help="the private cockpit in the browser, on this computer only (reads, never writes)")
     cockpit.add_argument("--project-dir", default=".", help="the folder whose outputs are shown (default: the current folder)")
