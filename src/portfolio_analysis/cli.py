@@ -13,6 +13,8 @@
     portfolio cockpit                       the private cockpit in the browser, on localhost only (reads outputs)
     portfolio site                          build the public site into site/ (percentages only; committed code only)
     portfolio site --draft                  the same on uncommitted changes, into output/site_draft/ (private)
+    portfolio mcp-demo                      start the Claude Code session of the MCP demonstration (D48), from any folder
+    portfolio mcp-check [RUN]               trace every number of the MCP demonstration's draft to the recorded tool output (D48)
 
 Run it from the repository root.
 """
@@ -526,7 +528,85 @@ def build_parser() -> argparse.ArgumentParser:
     site.add_argument("--output-dir", default="site", help="folder for the site (default: site; with --draft: output/site_draft)")
     site.add_argument("--runs-dir", default="output/runs", help="folder for run manifests (default: output/runs)")
     site.set_defaults(func=cmd_site)
+
+    demo = commands.add_parser("mcp-demo", help="start the Claude Code session of the MCP demonstration (D48), from any folder")
+    demo.set_defaults(func=cmd_mcp_demo)
+
+    mcp = commands.add_parser("mcp-check", help="trace every number of the MCP demonstration's draft to the recorded tool output (D48)")
+    mcp.add_argument("run", nargs="?", help="the run folder (default: the session that started last in --mcp-dir)")
+    mcp.add_argument("--mcp-dir", default=str(pipeline.ROOT / "output" / "mcp"),
+                     help="folder with the run folders of the demonstration (default: output/mcp of this repository)")
+    mcp.add_argument("--config-dir", default=str(pipeline.ROOT / "config"), help="folder with theses.yaml (default: config of this repository)")
+    mcp.set_defaults(func=cmd_mcp_check)
     return parser
+
+
+def cmd_mcp_demo(args: argparse.Namespace) -> int:
+    import os
+    import subprocess
+
+    from .ai.demo import DemoError, claude_command, preflight, server_args, warm_command
+
+    root = pipeline.ROOT
+    print(f"portfolio mcp-demo: the demonstration session in {root}")
+    try:
+        claude, uvx = preflight(root, dict(os.environ))
+        warm = warm_command(uvx, server_args(root))
+    except (DemoError, OSError, ValueError, KeyError) as exc:
+        print(f"ERROR  {exc}")
+        return 1
+    print("Preparing the pinned Finance Toolkit server (the first time this downloads it; later it takes seconds) ...")
+    if subprocess.call(warm, cwd=root) != 0:
+        print("ERROR  the Finance Toolkit server could not be installed; see the message of uv above.")
+        return 1
+    print("Starting Claude Code. In the session: type /mcp first (finance-toolkit only), wait for the draft, then /exit "
+          "and run `portfolio mcp-check`.")
+    return subprocess.call(claude_command(claude), cwd=root)
+
+
+def cmd_mcp_check(args: argparse.Namespace) -> int:
+    from .ai.mcp_check import CHECK, CLEAN, SPOT, check_run, latest_run, write_outputs
+    from .config import ConfigError
+
+    run = Path(args.run) if args.run else latest_run(Path(args.mcp_dir))
+    if run is None:
+        print(f"ERROR  no run folder in {args.mcp_dir}; start the demonstration as docs/mcp_demo.md says.")
+        return 1
+    print(f"portfolio mcp-check: {run}")
+    print()
+    try:
+        out = check_run(run, Path(args.config_dir))
+    except ConfigError as exc:
+        print(f"ERROR  config/theses.yaml: {exc}")
+        return 1
+    # the check, the thesis, the session settings and the prompt as committed: otherwise the result rests on files anyone could have changed
+    guarded = ["config/theses.yaml", "src/portfolio_analysis/ai", "src/portfolio_analysis/monitor/theses.py",
+               "src/portfolio_analysis/check.py", "src/portfolio_analysis/cli.py", ".claude/mcp-demo", "prompts"]
+    status = pipeline._git("status", "--porcelain", "--", *guarded)
+    if status:
+        changed = "cannot read the git status" if status == "unknown" else "uncommitted changes in " + ", ".join(
+            line[3:] for line in status.splitlines())
+        out.findings.append(Finding("WARN", "git", f"{changed}; the check ran on files that are not committed"))
+    spot = write_outputs(out, dt.datetime.now().astimezone())
+    _print_findings(out.findings)
+    traced = list(out.traced.values())
+    from_calls = sum(1 for s, _ in traced if s.startswith("call "))
+    from_theses = sum(1 for s, _ in traced if s.startswith("thesis "))
+    years = sum(1 for s, _ in traced if s == "period")
+    print(f"Tool output: {out.calls} call(s), {out.cells} values. Draft: {len(out.numbers)} numbers, {len(traced)} traced "
+          f"({from_calls} to the tool output, {from_theses} to the thesis, {years} years as periods).")
+    n_err, warn_text = _counts(out.findings)
+    if n_err:
+        print(f"Result: {n_err} error{'s' if n_err != 1 else ''}, {warn_text}. The draft has numbers that cannot be traced; "
+              f"it is not a result. Details in {run / CHECK}.")
+        return 1
+    if spot["checked"] < spot["size"]:
+        print(f"Spot check: {spot['checked']} of {spot['size']} numbers checked against a second source. Fill in the last "
+              f"three columns of {run / SPOT} in VS Code and run the check again.")
+    else:
+        print(f"Spot check: all {spot['size']} numbers checked: {spot['equal']} equal, {spot['explained']} different with a note.")
+    print(f"Result: OK, {warn_text}. The draft without its tags: {run / CLEAN}.")
+    return 0
 
 
 SITE_FILES = re.compile(r"(?:[\w\-]+\.html|assets/[\w.\-]+|\.nojekyll)")

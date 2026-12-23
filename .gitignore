@@ -218,6 +218,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+# Claude Code: personal settings stay local; .claude/mcp-demo/ is tracked and holds no key (D48)
+.claude/settings.local.json
 # Private data - never commit
 data/raw/
 *.xlsx

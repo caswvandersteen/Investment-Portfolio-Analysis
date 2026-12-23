@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "finance-toolkit": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": [
+        "--exclude-newer", "2026-12-21T00:00:00Z",
+        "--from", "financetoolkit[mcp]==2.4.5",
+        "financetoolkit-mcp"
+      ],
+      "env": {
+        "FINANCIAL_MODELING_PREP_API_KEY": "${FINANCIAL_MODELING_PREP_API_KEY}"
+      }
+    }
+  }
+}
