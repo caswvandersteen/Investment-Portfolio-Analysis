@@ -14,6 +14,8 @@ dependencies = ["pandas", "numpy", "openpyxl", "pyarrow", "yfinance", "matplotli
 # Tests, and running the notebooks headless
 dev = ["pytest", "nbclient", "nbformat", "ipykernel",
        "financetoolkit==2.4.5"]   # the formula check against an independent implementation (D49)
+# `portfolio refcheck`: symbols, ISINs, currencies and countries against the Finance Database (D51)
+reference = ["financedatabase==2.5.2"]
 
 [project.scripts]
 portfolio = "portfolio_analysis.cli:main"
