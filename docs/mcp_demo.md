@@ -129,6 +129,33 @@ report (10-K or 20-F), in the unit of the draft, the document and page, and a
 note when it differs. Run `portfolio mcp-check` again; a difference without a
 note is an error.
 
+## Results (21 December 2026)
+
+Two sessions, both on 21 December 2026. Their outputs stay in `output/mcp/`
+and are not published: they are data of FMP.
+
+| Run | Result of `portfolio mcp-check` | What followed |
+|---|---|---|
+| 1 | **Rejected**: 77 errors, none of them a wrong value. Claude had put tags on the next line, and its tag for revenue growth did not match how the tool labels that output. | Only the prompt was changed (commit `048134a`). The check stayed as it was. |
+| 2 | **Passed**: 135 numbers, all 135 traced. 104 are values of the tool output and 31 are years that are periods of the output. No warnings. | The spot check below. |
+
+The spot check of run 2: five numbers, drawn by the check, that Cas checked
+in the annual reports filed with the SEC.
+
+| Number in the draft | Annual report | Outcome |
+|---|---|---|
+| NVDA, operating margin, 2024 (Nvidia's fiscal 2025) | 10-K | equal |
+| AVGO, operating margin, 2025 | 10-K | equal |
+| TSM, revenue growth, 2024 | 20-F | equal |
+| CDNS, revenue growth, 2025 | 10-K | equal |
+| TSM, return on invested capital, 2023 | 20-F | not reproduced |
+
+The return on invested capital is not a reported figure. The Toolkit
+calculates it from FMP's statements (A36), with average equity and debt over
+two balance-sheet dates. Which lines FMP counts as total debt is not known.
+The number stays in the sample, because replacing it after it was drawn would
+be a choice made afterwards.
+
 ## What it cannot show
 
 - ASML is not covered: the free FMP plan has US listings only (A35).

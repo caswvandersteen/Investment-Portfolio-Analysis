@@ -77,6 +77,17 @@ that none fits. The private cockpit shows all of it on the page "Thesis
 monitor". The monitor never calls a thesis wrong and never gives a buy or sell
 signal.
 
+## MCP demonstration
+
+A demonstration of an AI application on an investment question, outside the
+pipeline. In a Claude Code session, Claude retrieves company metrics through
+the MCP server of the [Finance Toolkit](https://github.com/JerBouma/FinanceToolkit)
+and writes a note next to the thesis of the AI Boom pie. `portfolio mcp-check`
+rejects the note when one of its numbers cannot be traced to the tool output
+or the thesis, and a sample of five numbers is checked against the annual
+reports. How it works, its results and its limitations:
+[`docs/mcp_demo.md`](docs/mcp_demo.md).
+
 ## Power BI dashboard
 
 `portfolio run` exports the results as a star schema (Parquet, which keeps data
