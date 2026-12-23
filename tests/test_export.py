@@ -33,6 +33,22 @@ def baseline_table(folder: str, name: str) -> pd.DataFrame:
     return pd.read_parquet(BASELINE / folder / f"{name}.parquet")
 
 
+# D50: the drawdown counts the starting value as a peak. Of the baseline's exported tables this changes one value:
+# the drawdown of MSCI World (IWDA) on its first day, which fell, from 0 to the fall (its growth minus 1).
+D50_CHANGES = [("fact_returns", "MSCI World (IWDA)", pd.Timestamp("2019-01-03"))]
+
+
+def expected_powerbi(name: str) -> pd.DataFrame:
+    """The baseline's Power BI table with the changes decided after it, each named; nothing else may differ."""
+    table = baseline_table("powerbi", name)
+    for changed, series, date in D50_CHANGES:
+        if changed == name:
+            row = (table["series"] == series) & (table["date"] == date)
+            assert row.sum() == 1 and table.loc[row, "drawdown"].iloc[0] == 0.0, "the baseline value D50 changes"
+            table.loc[row, "drawdown"] = table.loc[row, "growth"] - 1
+    return table
+
+
 @pytest.fixture(scope="module")
 def analysis(cfg, baseline_reference):
     md = pipeline.process_market_data(cfg, BASELINE / "raw", baseline_reference, as_of=BASELINE_AS_OF)
@@ -46,12 +62,19 @@ def test_export_of_the_baseline_tables_equals_notebook_06(cfg, name):
     model_tables = {n: baseline_table("processed", n) for n in NB04_TABLES}
     risk_tables = {n: baseline_table("processed", n) for n in RISK_TABLES}
     ours = build_powerbi(cfg, model_tables, risk_tables)[name]
-    pd.testing.assert_frame_equal(ours, baseline_table("powerbi", name), check_exact=True)
+    pd.testing.assert_frame_equal(ours, expected_powerbi(name), check_exact=True)
 
 
 @pytest.mark.parametrize("name", V1_TABLES)
 def test_end_to_end_from_the_raw_downloads_equals_the_baseline(analysis, name):
-    pd.testing.assert_frame_equal(analysis.powerbi[name], baseline_table("powerbi", name), check_exact=True)
+    pd.testing.assert_frame_equal(analysis.powerbi[name], expected_powerbi(name), check_exact=True)
+
+
+def test_d50_changes_exactly_the_named_value():
+    """The one exported value D50 changes differs from the baseline by the fall of the first day, -0.65%."""
+    changed = expected_powerbi("fact_returns").compare(baseline_table("powerbi", "fact_returns"))
+    assert len(changed) == 1
+    assert changed.iloc[0][("drawdown", "self")] == pytest.approx(-0.006481228816759388, rel=1e-12)
 
 
 def test_every_power_bi_table_of_the_baseline_is_made():
@@ -107,7 +130,7 @@ def test_written_tables_read_back_equal(analysis, tmp_path):
     for name in NB04_TABLES + RISK_TABLES:  # the form notebooks 04 and 05 wrote, so the new notebooks read what the old ones did
         pd.testing.assert_frame_equal(pd.read_parquet(tmp_path / "model" / f"{name}.parquet"), baseline_table("processed", name), check_exact=True)
     for name in V1_TABLES:
-        pd.testing.assert_frame_equal(pd.read_parquet(tmp_path / "powerbi" / f"{name}.parquet"), baseline_table("powerbi", name), check_exact=True)
+        pd.testing.assert_frame_equal(pd.read_parquet(tmp_path / "powerbi" / f"{name}.parquet"), expected_powerbi(name), check_exact=True)
     for name in ADDED_TABLES:
         pd.testing.assert_frame_equal(pd.read_parquet(tmp_path / "powerbi" / f"{name}.parquet"), analysis.powerbi[name], check_exact=True)
     assert json.loads((tmp_path / "model" / "run.json").read_text(encoding="utf-8"))["hicp_last"] == "2025-12"

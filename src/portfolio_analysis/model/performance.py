@@ -11,6 +11,13 @@ def to_weekly(daily):
     return (1 + daily).resample("W-FRI").prod(min_count=1) - 1
 
 
+def drawdown(r: pd.Series) -> pd.Series:
+    """Drawdown from the previous peak, for returns without gaps."""
+    wealth = (1 + r).cumprod()
+    # ASSUMPTION A46: the starting value counts as a peak, so a fall on the first day counts (D50).
+    return wealth / wealth.cummax().clip(lower=1) - 1
+
+
 def metrics(r: pd.Series, rf: pd.Series, bench: pd.Series | None = None, periods: int = TRADING_DAYS) -> dict:
     """Annualised return, volatility, Sharpe, Sortino, max drawdown and, with a benchmark, beta, TE and IR."""
     r = r.dropna()
@@ -26,8 +33,7 @@ def metrics(r: pd.Series, rf: pd.Series, bench: pd.Series | None = None, periods
         # ASSUMPTION A45: the Sharpe ratio divides by the deviation of the total return, not of the excess return.
         "sharpe": excess.mean() * periods / (r.std() * ann),
         "sortino": excess.mean() * periods / downside,
-        # ASSUMPTION A46: the drawdown is measured from the value after the first return; a fall on the first day is not counted.
-        "max_drawdown": (wealth / wealth.cummax() - 1).min(),
+        "max_drawdown": drawdown(r).min(),
     }
     if bench is not None:
         both = pd.concat([r, bench.reindex(r.index)], axis=1, sort=True).dropna()

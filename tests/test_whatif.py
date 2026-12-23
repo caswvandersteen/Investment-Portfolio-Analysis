@@ -19,6 +19,7 @@ import pytest
 
 from portfolio_analysis.cockpit.data import Project
 from portfolio_analysis.config import load_config
+from portfolio_analysis.model.performance import drawdown
 from portfolio_analysis.model.risk_stage import EXTRA_TABLES
 from portfolio_analysis.pipeline import _package_version
 from portfolio_analysis.whatif.basis import CODE_PACKAGES, CURRENT_TABLES, MARKET_FILES, BasisError, load_basis
@@ -366,6 +367,7 @@ def test_growth_is_that_of_the_export(current):
     mine = g[g["version"] == CURRENT]
     assert mine["growth"].iloc[-1] == (1 + r).cumprod().iloc[-1]
     assert mine["drawdown"].max() == 0.0 and mine["drawdown"].min() < 0
+    assert mine["drawdown"].to_numpy().tolist() == drawdown(r).to_numpy().tolist(), "the drawdown of the export (D50)"
 
 
 @pytest.fixture(scope="module")

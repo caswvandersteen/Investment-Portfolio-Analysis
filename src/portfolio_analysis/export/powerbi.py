@@ -23,6 +23,7 @@ from ..config import ECON_COLUMNS, Config, build_holdings
 from ..model.analysis import SERIES
 from ..model.layer_stage import COLUMNS as LAYER_COLUMNS
 from ..model.layer_stage import LAYER_TABLES
+from ..model.performance import drawdown
 
 V1_TABLES = ["dim_pie", "dim_holding", "holding_currency", "fact_returns", "dim_series", "dim_date", "fact_performance",
              "fact_pie_performance", "fact_real_returns", "fact_correlation", "fact_rolling", "fact_var", "fact_var_backtest",
@@ -100,7 +101,7 @@ def build_powerbi(cfg: Config, model_tables: dict[str, pd.DataFrame], risk_table
         growth = (1 + r).cumprod()
         frames.append(pd.DataFrame({
             "date": r.index, "series": name, "return": r.to_numpy(),
-            "growth": growth.to_numpy(), "drawdown": (growth / growth.cummax() - 1).to_numpy(),
+            "growth": growth.to_numpy(), "drawdown": drawdown(r).to_numpy(),
         }))
     fact_returns = pd.concat(frames, ignore_index=True)
     dim_series = pd.DataFrame({"series": list(series_group), "group": list(series_group.values())})

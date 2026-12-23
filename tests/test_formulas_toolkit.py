@@ -11,7 +11,8 @@ Every measure has one of two labels:
   (relative 1e-10);
 - known difference: the definitions differ on purpose or by history; the test
   pins the exact relation between the two, so the difference is stated and
-  cannot grow unnoticed (assumptions A45 to A47).
+  cannot grow unnoticed (assumptions A45 and A47). The maximum drawdown was
+  the third (A46) until D50 gave it the Toolkit's definition.
 
 An unexpected difference fails the test. It is reported to Cas and never tuned
 away: changing a formula changes reported numbers and is a decision of its own.
@@ -99,7 +100,7 @@ def toolkit_metrics(r: pd.Series, rf: pd.Series, bench: pd.Series | None = None,
     return {k: float(v) for k, v in out.items()}
 
 
-SAME_METRICS = ["ann_return", "ann_vol", "sortino", "beta", "tracking_error", "information_ratio"]
+SAME_METRICS = ["ann_return", "ann_vol", "sortino", "max_drawdown", "beta", "tracking_error", "information_ratio"]
 
 
 def assert_same(ours: dict, theirs: dict, label: str) -> None:
@@ -117,12 +118,6 @@ def sharpe_with_total_deviation(r: pd.Series, rf: pd.Series, toolkit_sharpe: flo
     r = r.dropna()
     excess = r - rf.reindex(r.index).fillna(0.0)
     return toolkit_sharpe * excess.std() / r.std()
-
-
-def drawdown_from_start(r: pd.Series) -> float:
-    """The maximum drawdown with the starting value counted as a peak, as the Toolkit measures it (ASSUMPTION A46)."""
-    wealth = (1 + r.dropna()).cumprod()
-    return float((wealth / wealth.cummax().clip(lower=1) - 1).min())
 
 
 # ---------------------------------------------------------------------------- hand-calculated cases
@@ -236,20 +231,14 @@ def test_sharpe_differs_only_in_its_denominator(made_up):
     assert ours == pytest.approx(sharpe_with_total_deviation(asset, rf, theirs), rel=SAME)
 
 
-def test_drawdown_differs_only_when_the_first_return_is_the_start_of_the_deepest_fall():
-    """ASSUMPTION A46: the Toolkit counts the starting value as a peak, the package starts after the first return.
-    After a fall on the first day the package misses that day; otherwise they agree."""
+def test_a_fall_on_the_first_day_counts_in_both_drawdowns():
+    """D50 (ASSUMPTION A46): both count the starting value as a peak. Wealth 0.90, 0.945, 0.9261: the deepest
+    fall is the first day, -10%."""
     dates = pd.bdate_range("2024-01-01", periods=3)
     falls_first = pd.Series([-0.10, 0.05, -0.02], index=dates)
-    rises_first = pd.Series([0.10, -0.05, -0.02], index=dates)
     zero = pd.Series(0.0, index=dates)
-    assert toolkit_metrics(falls_first, zero)["max_drawdown"] == pytest.approx(-0.10, rel=1e-12)  # 1 -> 0.90 is the deepest fall
-    assert metrics(falls_first, zero)["max_drawdown"] == pytest.approx(-0.02, rel=1e-12)
-    assert metrics(rises_first, zero)["max_drawdown"] == pytest.approx(toolkit_metrics(rises_first, zero)["max_drawdown"], rel=1e-12)
-    # Measured from the start, as the Toolkit does, the package's formula gives the Toolkit's value:
-    with_start = pd.concat([pd.Series([0.0], index=[dates[0] - pd.Timedelta(days=3)]), falls_first])
-    assert metrics(with_start, pd.Series(0.0, index=with_start.index))["max_drawdown"] == pytest.approx(
-        toolkit_metrics(falls_first, zero)["max_drawdown"], rel=1e-12)
+    assert metrics(falls_first, zero)["max_drawdown"] == pytest.approx(-0.10, rel=1e-12)
+    assert toolkit_metrics(falls_first, zero)["max_drawdown"] == pytest.approx(-0.10, rel=1e-12)
 
 
 def test_ewma_differs_only_in_its_start(made_up):
@@ -316,9 +305,6 @@ def test_measures_agree_with_the_toolkit_on_the_baseline(cfg, md, model):
         ours, theirs = metrics(r, model.rf, bench=bench), toolkit_metrics(r, model.rf, bench)
         assert_same(ours, theirs, label)
         assert ours["sharpe"] == pytest.approx(sharpe_with_total_deviation(r, model.rf, theirs["sharpe"]), rel=SAME), label
-        assert theirs["max_drawdown"] == pytest.approx(drawdown_from_start(r), rel=SAME), label
-        # On the baseline the difference of A46 changes no drawdown: each deepest fall began after the first day.
-        assert ours["max_drawdown"] == pytest.approx(theirs["max_drawdown"], rel=SAME), label
 
 
 def test_var_es_kupiec_and_ewma_agree_with_the_toolkit_on_the_baseline(cfg, model):
