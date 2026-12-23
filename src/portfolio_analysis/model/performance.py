@@ -23,8 +23,10 @@ def metrics(r: pd.Series, rf: pd.Series, bench: pd.Series | None = None, periods
         "start": r.index.min().date(),
         "ann_return": wealth.iloc[-1] ** (periods / len(r)) - 1,
         "ann_vol": r.std() * ann,
+        # ASSUMPTION A45: the Sharpe ratio divides by the deviation of the total return, not of the excess return.
         "sharpe": excess.mean() * periods / (r.std() * ann),
         "sortino": excess.mean() * periods / downside,
+        # ASSUMPTION A46: the drawdown is measured from the value after the first return; a fall on the first day is not counted.
         "max_drawdown": (wealth / wealth.cummax() - 1).min(),
     }
     if bench is not None:

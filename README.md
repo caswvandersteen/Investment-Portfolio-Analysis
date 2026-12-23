@@ -166,6 +166,13 @@ effect in [`docs/baseline_differences.md`](docs/baseline_differences.md).
 - **Live record versus model**: benchmark and model returns are total returns
   before withholding tax and without costs; the portfolio is measured after
   both (rules section 4).
+- **Formula check**: the main performance and risk measures are compared with
+  the [Finance Toolkit](https://github.com/JerBouma/FinanceToolkit) on the same
+  returns (scope in D49). They agree, except three differences of definition
+  that are stated and measured: the Sharpe ratio divides by the deviation of
+  the total return, the maximum drawdown starts after the first day, and the
+  EWMA volatility starts from 30 days (A45 to A47 in
+  [`docs/assumptions.md`](docs/assumptions.md)).
 
 ## Data
 
