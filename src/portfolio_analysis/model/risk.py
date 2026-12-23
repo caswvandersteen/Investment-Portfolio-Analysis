@@ -66,7 +66,7 @@ def ewma_volatility(r: pd.Series, lam: float = 0.94, seed_days: int = 30) -> pd.
     """One-day-ahead EWMA volatility: the value on day t uses returns up to t-1."""
     values = r.to_numpy()
     var = np.empty(len(values))
-    var[0] = np.var(values[:seed_days])
+    var[0] = np.var(values[:seed_days])  # ASSUMPTION A47: the recursion starts from the variance of the first seed_days returns.
     for t in range(1, len(values)):
         var[t] = lam * var[t - 1] + (1 - lam) * values[t - 1] ** 2
     return pd.Series(np.sqrt(var), index=r.index)
